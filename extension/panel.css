@@ -1,0 +1,27 @@
+* { box-sizing:border-box }
+body { margin:0; background:#f5f7f7; color:#152e30; font:14px/1.55 system-ui,sans-serif }
+main { padding:24px 26px }
+header,.buttons { display:flex; justify-content:space-between; align-items:center; gap:10px }
+header span { font-size:15px; font-weight:650 }
+i { display:inline-block; width:13px; height:13px; border:4px solid #137965; border-radius:50%; margin-right:5px }
+small { color:#46625d; padding:4px 10px; background:#e5ebe9; border-radius:12px }
+small.live { background:#c4f4df; color:#085942 }
+h1 { font-size:24px; margin:24px 0 6px }
+h2 { font-size:17px }
+#site,pre { background:white; padding:10px 14px; border:1px solid #dce5e2; border-radius:10px; font:13px/1.5 ui-monospace,monospace; overflow-wrap:anywhere; white-space:pre-wrap; max-height:122px; overflow:auto; unicode-bidi:plaintext }
+label { display:block; margin:16px 0; font-weight:550 }
+input,button,textarea { font:inherit; padding:10px 14px; border-radius:10px; width:100%; border:1px solid #c5d4d2; margin-top:5px }
+[hidden] { display:none !important }
+input[type=checkbox] { width:auto; margin:0 8px 0 0; accent-color:#106653 }
+textarea { resize:vertical }
+#connected { white-space:pre-line }
+button { background:#106653; color:white; border-color:transparent; cursor:pointer; font-weight:600 }
+button:hover { background:#034c40 }
+button:disabled { opacity:.48; cursor:default }
+.light { background:#e3eae8; color:#17483e }
+.light:hover { background:#cfddda }
+#stop { margin-top:22px }
+p,footer { color:#4b6364; overflow-wrap:anywhere }
+footer { font-size:12px; margin-top:22px }
+#message { color:#a02e13 }
+:focus-visible { outline:3px solid #6abfb1; outline-offset:2px }

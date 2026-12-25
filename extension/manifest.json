@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Codex Devices · 浏览器共享",
+  "version": "0.4.0",
+  "minimum_chrome_version": "106",
+  "description": "按当前页面、指定网站或全部普通网页共享。保留确认窗口，关闭即停止。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": ["http://*/*","https://*/*"],
+  "content_scripts": [{
+    "matches":["http://127.0.0.1/start*"],
+    "js":["wake.js"]
+  }],
+  "action": {
+    "default_title": "共享当前网页给 Codex"
+  },
+  "background": {
+    "service_worker": "start.js"
+  }
+}

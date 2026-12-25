@@ -1,0 +1,255 @@
+import {validateDesktop,validateGrants} from './desktop/schema.mjs';
+import http from 'node:http';
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+export const registry = path.join(os.homedir(), '.codex-devices');
+const token = () => randomBytes(32).toString('hex');
+const validOrigin = /^chrome-extension:\/\/[a-p]{32}$/;
+const commands = new Set(['snapshot', 'click', 'fill']);
+const fail = message => { throw new Error(message); };
+
+export const browserOps=['tabs','open','focus','navigate','reload','snapshot','scroll','click','fill'];
+function webUrl(value) {
+  if(typeof value!=='string'||value.length>2048||!/^https?:\/\//i.test(value))fail('Expected an HTTP or HTTPS URL');
+  const url=new URL(value);
+  if(url.username||url.password)fail('Credentials in URLs are not supported');
+  return url;
+}
+function checkScope(device,url) {
+  if(device.scope==='sites'&&!device.sites.includes(url.origin))fail('Site outside shared scope');
+}
+
+// A slow goto can fail after the browser has already committed the page.
+// The old client exposes origins only. Never assume the right path loaded.
+function navigationError(action,tabs){
+  const origin=new URL(action.url).origin;
+  const matches=Array.isArray(tabs)?tabs.filter(t=>t?.site===origin&&Number.isSafeInteger(t.tab)&&t.tab>0&&
+    (action.op==='open'||action.tab===t.tab)).map(t=>t.tab).slice(0,12):[];
+  const detail=matches.length?'发现同站标签页 '+matches.join('、')+'，请用 snapshot 核实目标页面。':
+    '请先用 tabs 查看，再用 snapshot 核实页面。';
+  return 'EGO_NAVIGATION_UNCONFIRMED · 打开请求未确认，页面可能已加载。'+detail+'不要自动重复打开。';
+}
+export function validateAction(action,device={}) {
+  if(action?.kind==='browser') {
+    if(!['all','sites'].includes(device.scope))fail('Choose multi-tab sharing on the device');
+    const {op,tab,url,dy,ref,text}=action;
+    if(!browserOps.includes(op))fail('Unknown browser operation');
+    const keys=['kind','op'];
+    if(!['tabs','open'].includes(op)){
+      if(!Number.isSafeInteger(tab)||tab<=0)fail('Expected a tab ID');
+      keys.push('tab');
+    }
+    if(['open','navigate'].includes(op)){
+      checkScope(device,webUrl(url));
+      keys.push('url');
+    }
+    if(op==='scroll'){
+      if(!Number.isInteger(dy)||!dy||Math.abs(dy)>5000)fail('Expected a nonzero scroll distance up to 5000 pixels');
+      keys.push('dy');
+    }
+    if(['click','fill'].includes(op)){
+      validateAction({kind:op,ref,...(op==='fill'?{text}:{})});
+      keys.push('ref');
+      if(op==='fill')keys.push('text');
+    }
+    if(Object.keys(action).some(k=>!keys.includes(k)))fail('Unexpected argument');
+    return;
+  }
+  if(device.scope)fail('Use device_browser with an explicit tab ID');
+  if (!action || !commands.has(action.kind)) fail('Unknown browser action');
+  const keys = ['kind'];
+  if (action.kind !== 'snapshot') {
+    keys.push('ref');
+    if (typeof action.ref !== 'string' || !/^[a-f0-9-]{36}:[0-9]{1,3}$/.test(action.ref)) fail('Invalid element reference');
+  }
+  if (action.kind === 'fill') {
+    keys.push('text');
+    if (typeof action.text !== 'string' || action.text.length > 1000) fail('Expected up to 1000 characters');
+  }
+  if (Object.keys(action).some(k => !keys.includes(k))) fail('Unexpected argument');
+}
+
+async function readBody(req) {
+  const chunks = [];
+  let bytes = 0;
+  for await (const part of req) {
+    bytes += part.length;
+    if (bytes > 256 * 1024) fail('Request too large');
+    chunks.push(part);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+// One foreground SSH session owns one relay. Only the local MCP process
+// receives the control secret. The extension exchanges a separate one-use code.
+export async function startRelay({slot, desktop = false, ego = false, dir = registry, ttl = 12000, timeout = 40000, onEnd, onPair}) {
+  if(ego&&desktop)fail('Conflicting device modes');
+  if (!Number.isInteger(slot) || slot < 1 || slot > 16) fail('Choose a device slot from 1 to 16');
+  const port = 27960 + slot;
+  const control = token();
+  let code = randomBytes(10).toString('hex');
+  const pairingEnds = Date.now() + (desktop ? 30000 : 5 * 60_000);
+  let session, job, timer, stopped = false;
+  const file = path.join(dir, randomUUID() + '.json');
+  function finish(result) {
+    if (!job) return;
+    const current = job;
+    job = null;
+    clearTimeout(current.timer);
+    current.resolve(result);
+  }
+  function disconnect() {
+    finish({error:'Device disconnected. Check the device before retrying.'});
+    if (session && !stopped && onEnd) setTimeout(onEnd,500);
+    session = null;
+  }
+  function expire() {
+    if (session && Date.now() - session.seen > ttl) disconnect();
+    if (code && Date.now() > pairingEnds && onEnd) { code=null; onEnd(); }
+    if (job && Date.now() >= job.deadline) finish({error:job.navigation?navigationError(job.navigation):'Timed out. Check the device before retrying.'});
+  }
+  const server = http.createServer(async (req,res) => {
+    const send = (data, status=200) => {
+      if (!res.destroyed && !res.writableEnded) {
+        res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
+        res.end(JSON.stringify(data));
+      }
+    };
+    try {
+      if (stopped || req.method !== 'POST' || !['127.0.0.1:27861','127.0.0.1:'+port].includes(req.headers.host)
+          || req.headers['content-type'] !== 'application/json') return send({error:'Forbidden'},403);
+      const auth = req.headers.authorization;
+      const origin = req.headers.origin;
+      const isControl = !origin && auth === 'Bearer '+control;
+      const allowed=desktop||ego ? !origin && req.headers['x-codex-device']===(ego?'ego':'desktop') : validOrigin.test(origin || '');
+      if (!isControl && !allowed) return send({error:'Forbidden'},403);
+      const data = await readBody(req);
+      expire();
+      if (isControl) {
+        if (req.url === '/status') return send({device:session?.device || null});
+        if (req.url !== '/action' || !session || session.device.id !== data.device) return send({error:'Device unavailable'},409);
+        if(desktop) validateDesktop(data.action,session.device.grants);
+        else validateAction(data.action,session.device);
+        if (job) return send({error:'Device busy'},409);
+        res.once('close', () => {
+          if (job?.owner === res) finish({error:'Caller disconnected'});
+        });
+        const result = await new Promise(resolve => {
+          job = {id:randomUUID(), action:data.action, deadline:Date.now()+timeout, delivered:false, resolve, owner:res};
+          job.timer = setTimeout(expire,timeout+5);
+        });
+        return send(result);
+      }
+      if (req.url === '/pair') {
+        if (!code || session || Date.now() > pairingEnds || auth !== 'Bearer '+code) return send({error:'Invalid or expired code'},403);
+        if (typeof data.name !== 'string' || !/^[\p{L}\p{N} _.-]{1,32}$/u.test(data.name) || !data.name.trim()) fail('Invalid name');
+        const device = {id:'pc'+slot+'-'+randomUUID(), name:data.name.trim()};
+        if(desktop) {
+          validateGrants(data.grants);
+          Object.assign(device,{type:'desktop',grants:data.grants});
+        } else if(ego) {
+          if(data.scope!=='all'||data.engine!=='ego')fail('Expected a dedicated ego workspace');
+          Object.assign(device,{type:'browser',engine:'ego',scope:'all',sites:[]});
+        } else if(data.scope==='sites'||data.scope==='all') {
+          const {scope,sites}=data;
+          if(!Array.isArray(sites)||sites.length>20||(scope==='sites')!==!!sites.length||
+            sites.some(site=>webUrl(site).origin!==site||site.length>300))fail('Invalid sites');
+          Object.assign(device,{type:'browser',scope,sites});
+        } else {
+          const url = new URL(data.site);
+          if (!['http:','https:'].includes(url.protocol) || url.origin !== data.site || data.site.length > 300) fail('Invalid site');
+          device.site=url.origin;
+        }
+        code = null;
+        session = {origin, key:token(), device, seen:Date.now()};
+        onPair?.();
+        return send({key:session.key,device});
+      }
+      if (!session || session.origin !== origin || auth !== 'Bearer '+session.key) return send({error:'Session expired'},403);
+      session.seen = Date.now();
+      if (req.url === '/stop') { disconnect(); return send({stopped:true}); }
+      if (req.url === '/poll') {
+        if (!job) return send({id:null});
+        const first = !job.delivered;
+        job.delivered = true;
+        return send({id:job.id, remaining:job.deadline-Date.now(), ...(first ? {action:job.action} : {})});
+      }
+      if (req.url === '/result' && job?.delivered && job.id === data.id) {
+        if(ego&&data.ok===false&&data.reason==='EGO_UNAVAILABLE'&&['open','navigate'].includes(job.action.op)){
+          if(job.deadline-Date.now()>5000){
+            job.navigation=job.action;
+            job.action={kind:'browser',op:'tabs'};
+            job.id=randomUUID();
+            job.delivered=false;
+          }else finish({error:navigationError(job.action)});
+          return send({accepted:true});
+        }
+        if(job.navigation&&data.reason!=='ACCESS_REVOKED'){
+          finish({error:navigationError(job.navigation,data.ok===true?data.result?.tabs:null)});
+          return send({accepted:true});
+        }
+        if(ego&&data.ok===false&&data.reason==='OUT_OF_SCOPE'&&['open','navigate'].includes(job.action.op)){
+          const url=new URL(job.action.url);
+          if(url.hostname==='127.0.0.1'&&url.protocol==='http:'&&url.port){
+            finish({error:'OUT_OF_SCOPE · 请在 Codex Devices 的浏览器共享中核对「网页权限」的本机端口 '+url.port+'。如已授权，请检查是否跳转到了未授权地址。'});
+            return send({accepted:true});
+          }
+        }
+        const reason=desktop ? (['DECLINED','PATH_CHANGED','STALE_CONTROL','APP_UNAVAILABLE','ACCESS_DENIED','NEED_BASE64'].includes(data.reason) ? data.reason : 'Action unavailable') : 'Action declined, expired or page changed. Request a fresh snapshot.';
+        const browserError=!desktop && ['OUT_OF_SCOPE','TAB_UNAVAILABLE','REFRESH_SNAPSHOT','ACCESS_REVOKED','DECLINED','EGO_UNAVAILABLE'].includes(data.reason);
+        finish(data.ok === true ? {device:session.device, result:data.result} : {error:browserError?data.reason:reason});
+        return send({accepted:true});
+      }
+      send({error:'Invalid or expired request'},409);
+    } catch { send({error:'Invalid input'},400); }
+  });
+  server.requestTimeout = 8000;
+  server.headersTimeout = 8000;
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  await new Promise((resolve,reject) => {
+    server.once('error', reject);
+    server.listen(port,'127.0.0.1', resolve);
+  });
+  try {
+    await fs.writeFile(file,JSON.stringify({port,control}),{mode:0o600,flag:'wx'});
+  } catch (error) { server.close(); throw error; }
+  timer = setInterval(expire,1000);
+  return {port, code, async close() {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    disconnect();
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+    await fs.rm(file,{force:true});
+  }};
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const desktop=process.argv[3]==='desktop';
+  const ego=process.argv[3]==='ego';
+  const relay = await startRelay({slot:Number(process.argv[2]),desktop,ego,onEnd:()=>close(),
+    onPair:process.argv[3]==='gui'?()=>console.log('PAIRED'):undefined});
+  if(ego) console.log('EGO '+relay.code);
+  else if(desktop) console.log('DESKTOP '+relay.code);
+  else console.log('Device slot '+process.argv[2]+' | Pair within 5 minutes: '+relay.code);
+  if(!desktop) console.log('Keep this window open. Press Enter to disconnect.');
+  let closing = false;
+  function close() {
+    if (closing) return;
+    closing = true;
+    process.stdin.pause();
+    void relay.close().then(()=>process.exit(0));
+  }
+  if(!desktop) {
+    process.stdin.once('data',close);
+    process.stdin.once('end',close);
+    process.stdin.resume();
+  }
+  process.once('SIGINT',close);
+  process.once('SIGTERM',close);
+}

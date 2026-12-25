@@ -1,0 +1,74 @@
+# Codex Devices
+
+[English](README.en.md) · [安全与隐私](SECURITY.md) · [MIT](LICENSE)
+
+在 Windows 主机运行 Codex，让它通过 MCP 读取另一台电脑上**由你选定**的文件夹、应用控件和网页。Mac 或 Windows 客户端主动建立 SSH 隧道。你在客户端选择共享范围、审核操作、随时停止。
+
+如果你在用 OpenCodex，可以继续用它聊天。Codex Devices 独立提供设备工具，也能直接配合 Codex CLI 使用。本项目由社区维护，与 OpenAI、浏览器厂商无隶属关系。
+
+![Codex Devices 的本机授权窗口，默认未共享任何文件夹和应用](docs/desktop.png)
+
+## 可以做什么
+
+| 共享内容 | 支持的操作 | 边界 |
+| --- | --- | --- |
+| 指定文件夹 | 查看目录、分页读取、写入、移动、复制、暂存与恢复 | 默认只读。授权含隐藏文件与子目录。单次写入最多 32 KiB |
+| 指定应用 | 启动、聚焦、读取可访问控件、按下按钮、填入文本、关闭 | 使用 macOS 辅助功能或 Windows UI Automation。自绘界面和多进程应用可能无法操作 |
+| Chrome 扩展 | 单页、指定网站或全部普通网页。支持多标签页切换、快照、点击与填写 | 需要在客户端安装扩展。浏览器内部页面和系统对话框不受支持 |
+| Mac 上的 ego(lite) | 专用工作区、网页日期和下拉框、按端口授权本机网页 | 由你选择 Profile。不会接管整个浏览器，也不提供通用 CDP 端口 |
+
+不提供通用远程 Shell、桌面视频流或全局键鼠。共享应用可以使用本机账户的权限，可能访问授权文件夹之外的数据。建议先用空测试目录。
+
+## 第一次连接
+
+### 1. 在运行 Codex 的 Windows 主机上安装
+
+需要 Git、Node.js 24、已登录的 Codex CLI 和可用的 OpenSSH 服务器。下面两步使用同一个 Windows 用户。SSH 登录环境也要能找到 `node.exe`。主机使用 Windows 命令环境，客户端支持 Windows x64 和 Intel Mac。
+
+```powershell
+Set-Location $HOME
+git clone https://github.com/siliconwoke28-afk/codex-devices.git
+Set-Location codex-devices
+npm.cmd ci --omit=dev --ignore-scripts
+codex mcp add codex_devices -- (Get-Command node.exe).Source (Resolve-Path .\mcp.mjs).Path
+codex mcp get codex_devices
+```
+
+默认主机目录为 `%USERPROFILE%\codex-devices`。如果已注册同名 MCP 服务，先确认它属于哪套部署。独立版使用单独的会话目录和本机设置。请勿直接覆盖其他版本的注册项。注册后新开一个 Codex 会话。
+
+### 2. 在要共享的 Mac 或 Windows 上启动
+
+先在客户端验证能用系统 OpenSSH 密钥登录主机，并核对主机指纹。例如配置 SSH 别名 `my-host` 后，运行 `ssh -o BatchMode=yes my-host node.exe --version` 检查环境。客户端不会自动接受未知主机。
+
+**只共享文件夹或应用**，安装 Node.js 24 后在客户端克隆本仓库，双击 `Desktop-Mac.command` 或 `Desktop-Windows.cmd`。终端模式直接使用 Node 内置模块，不需要再安装 npm 依赖。
+
+**使用图形界面或浏览器**，在要安装客户端的电脑上运行以下命令。Windows PowerShell 可将 `npm` 换为 `npm.cmd`。
+
+```sh
+git clone https://github.com/siliconwoke28-afk/codex-devices.git
+cd codex-devices
+npm ci --ignore-scripts
+npm ci --prefix gui --ignore-scripts
+npm run build
+```
+
+在 `dist` 里打开对应的程序。Windows 请保留完整的程序目录。Mac 构建需要本机签名工具，生成的是本地临时签名应用，未做 Apple 公证。公开版不含任何预置的服务器地址。
+
+### 3. 选择要共享的内容
+
+1. 打开「设置」，填写已验证的 SSH 别名或 `用户名@主机`。非默认端口在系统 SSH 配置中指定。
+2. 添加一个文件夹，保持只读，点击「开始共享」。看到「共享中」后，在主机 Codex 里输入下方请求。
+3. 若要操作网页，进入「浏览器」。Chrome 在扩展管理页加载仓库里的 `extension` 文件夹。Mac 上的 ego(lite) 需要先完成浏览器初始设置，再检测并选择专用 Profile。详见 [Mac 使用说明](client/Mac-使用说明.txt)。
+
+> 用 codex_devices 列出在线设备，只列出我刚共享的测试目录第一层文件名，不修改文件。
+
+## 多台电脑与授权
+
+本机文件和应用共用一个编号，浏览器另占一个编号。所有在线连接从 1 到 16 中选不重复的编号。默认 Mac 为本机 3、浏览器 1，Windows 为本机 4、浏览器 2。重连后会话 ID 会更新，先重新列出设备。
+
+- 「记住选择」只保存清单。图形界面的「始终允许」按具体项目和当前主机保存。只有启动共享后才能访问。
+- ego 的本机访问默认关闭。若要查看客户端的开发服务，在「网页权限」填写端口，例如 `8080`，保存后再开始共享。它允许访问 `http://127.0.0.1:8080` 下的所有路径。不会启动该服务。
+- 默认锁屏或关窗停止共享。可分别启用后台保持、锁屏保持、网络恢复。休眠期间无法操作。已发出的操作可能完成，遇到超时先核对结果。
+- 退出前点击「停止共享」。如要移除主机注册，执行 `codex mcp remove codex_devices`。撤销授权不能收回已读取的数据。
+
+[工具列表、构建测试与可选私人打包](README.en.md#tools) · [贡献指南](CONTRIBUTING.md)

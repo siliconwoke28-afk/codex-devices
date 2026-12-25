@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Codex Devices</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="window.js"></script>
+</head>
+<body>
+<header>
+  <img src="icon.png" width="40" height="40" alt="">
+  <div><strong>Codex Devices</strong><span id="device"></span></div>
+  <button id="settings" class="plain" title="连接设置" aria-label="连接设置"><i data-icon="gear"></i>设置</button>
+</header>
+<nav aria-label="共享内容">
+  <button id="localTab" aria-pressed="true"><i data-icon="desktop"></i>本机授权<b></b></button>
+  <button id="webTab" aria-pressed="false"><i data-icon="globe"></i>浏览器<b></b></button>
+</nav>
+<main>
+  <div id="notice" role="alert" hidden></div>
+  <section id="local">
+    <div class="intro"><h1>共享给 Codex</h1><span class="status" id="status">未共享</span></div>
+    <p id="scope">只共享你选中的项目。文件夹授权包含子目录和隐藏文件。</p>
+    <div class="group">
+      <div class="bar"><h2>文件夹</h2><button id="addFolder"><i data-icon="plus"></i>添加文件夹</button></div>
+      <ul id="folders"></ul>
+    </div>
+    <div class="group">
+      <div class="bar"><h2>应用程序</h2><button id="addApp"><i data-icon="plus"></i>添加应用</button></div>
+      <ul id="apps"></ul>
+    </div>
+    <label class="remember"><input type="checkbox" id="remember">同时记住其余项目，下次手动开始共享</label>
+    <p>“始终允许”会单独保存在本机，仅对当前服务器生效。点绿色按钮可撤销。</p>
+    <p id="activity" aria-live="polite"></p>
+  </section>
+  <section id="web" hidden>
+    <div class="intro"><h1>浏览器共享</h1><span class="status" id="webStatus"></span></div>
+    <div class="engines" role="group" aria-label="选择浏览器">
+      <button id="ego" aria-pressed="true">ego(lite) · 专用工作区</button>
+      <button id="chrome" aria-pressed="false">Chrome · 扩展</button>
+    </div>
+    <div id="egoPanel">
+      <div class="group instructions">
+        <div class="bar"><h2>浏览器身份 · Profile</h2><button id="scan">检测 ego(lite)</button></div>
+        <select id="egoProfile" aria-label="选择 ego(lite) Profile"></select>
+        <p id="egoHelp" aria-live="polite"></p>
+      </div>
+      <div class="group instructions">
+        <div class="bar"><h2 id="spaceTitle">本次共享范围</h2><button id="egoPermissions">网页权限</button></div>
+        <p id="spaceInfo"></p>
+        <p>工作区沿用所选 Profile 的网站登录状态。不会接管你的 Chrome 标签页。</p>
+      </div>
+    </div>
+    <div id="chromePanel" hidden>
+    <p>首次使用请在 Chrome 的扩展管理页开启开发者模式，加载已解压的 0.4.0 版 extension 文件夹。</p>
+    <div class="group instructions">
+      <div class="bar"><h2>允许访问</h2><button id="extension"><i data-icon="folder"></i>打开扩展文件夹</button></div>
+      <select id="range" aria-label="浏览器共享范围"><option value="single">当前标签页</option><option value="sites">指定网站</option><option value="all">全部网站</option></select>
+      <p id="rangeInfo"></p>
+      <button id="forget" hidden>取消浏览器关联</button>
+    </div>
+    <div class="group instructions">
+      <h2 id="pairTitle">连接浏览器</h2>
+      <p id="pairText"></p>
+      <div id="pair" hidden><code></code><button id="copy">复制配对码</button></div>
+    </div>
+    </div>
+  </section>
+</main>
+<footer>
+  <div><strong id="total"></strong><small id="hint"></small></div>
+  <button id="share" class="primary"></button>
+</footer>
+<dialog id="webAccess" aria-labelledby="webTitle">
+  <h2 id="webTitle">ego 网页权限</h2>
+  <p id="webTarget"></p>
+  <form id="webForm">
+    <label>允许访问的本机网页端口<input id="ports" placeholder="例如 8080，多个端口用逗号分隔" maxlength="64" autocomplete="off"></label>
+    <p>只开放所填端口的 http://127.0.0.1 网页，包括该端口下的全部路径。请确认服务可信。留空关闭本机访问。</p>
+    <label class="remember"><input type="checkbox" id="autoWeb">始终允许普通网页点击和填写</label>
+    <p>对专用工作区内所有可访问的网站生效，操作可能修改数据。已识别的提交、支付、删除等仍需确认。</p>
+    <p>权限保存在本机。停止共享后可在这里修改，切换服务器或 Profile 时清除。</p>
+    <p id="webIssue" role="alert"></p>
+    <div class="actions"><button type="button" id="webCancel">取消</button><button class="primary" id="webSave">保存权限</button></div>
+  </form>
+</dialog>
+<dialog id="prefs" aria-labelledby="prefsTitle">
+  <h2 id="prefsTitle">连接设置 · 0.5.4</h2>
+  <p>桌面和浏览器各占用一个设备编号。多台电脑同时连接时，请选择不同编号。</p>
+  <form id="form">
+    <label>设备名称<input id="name" required maxlength="32" autocomplete="off"></label>
+    <label>SSH 目标<input id="target" placeholder="用户名@主机 或 SSH 别名" autocomplete="off" spellcheck="false"></label>
+    <div class="slots"><label>本机编号<select id="desktopSlot"></select></label><label>浏览器编号<select id="browserSlot"></select></label></div>
+    <label class="remember"><input type="checkbox" id="background">关闭窗口后继续在菜单栏或托盘共享</label>
+    <label class="remember"><input type="checkbox" id="keepLocked">锁屏时保持共享，允许已授权的后台操作</label>
+    <label class="remember"><input type="checkbox" id="reconnect">网络中断或唤醒后，恢复本机和 ego 共享</label>
+    <p>休眠期间无法操作。锁屏时需要确认的请求会被拒绝。重连只恢复仍由 Agent 控制的原工作区。</p>
+    <p id="profile"></p>
+    <p id="issue" role="alert"></p>
+    <div class="actions"><button type="button" id="import">导入配置</button><button id="cancel" type="button">取消</button><button id="save" class="primary">保存</button></div>
+  </form>
+</dialog>
+<dialog id="confirm" aria-labelledby="request">
+  <h2 id="request"></h2><p>以下是远端发来的操作内容。请核对目标和具体改动。</p>
+  <dl id="details"></dl>
+  <p id="scopeNote"></p>
+  <p id="saveError" role="alert"></p>
+  <div class="actions"><span id="countdown"></span><button id="deny" autofocus>拒绝</button><button id="allow">仅允许这一次</button><button id="always" class="primary">始终允许</button></div>
+</dialog>
+<dialog id="policy" aria-labelledby="policyTitle">
+  <h2 id="policyTitle">始终允许这个项目？</h2>
+  <p id="policyTarget"></p>
+  <p id="policyScope"></p>
+  <p>仅在共享开启期间生效。关闭共享不会清除设置，可在项目旁撤销。</p>
+  <div class="actions"><button id="policyCancel" autofocus>取消</button><button class="primary" id="policySave">始终允许</button></div>
+</dialog>
+</body>
+</html>

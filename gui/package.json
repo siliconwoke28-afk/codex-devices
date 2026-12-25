@@ -1,0 +1,14 @@
+{
+  "name": "codex-devices",
+  "productName": "Codex Devices",
+  "version": "0.5.4",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "devDependencies": {
+    "@electron/packager": "20.3.1"
+  },
+  "license": "MIT",
+  "author": "Codex Devices contributors",
+  "description": "Share local folders, apps and browser tabs with a trusted MCP host."
+}

@@ -1,0 +1,49 @@
+name: Check clients and host
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install playwright install chromium
+      - run: npm test
+      - run: npm ci --prefix gui --ignore-scripts --no-audit --no-fund
+      - name: Check packaged Windows client
+        shell: pwsh
+        run: |
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:DEVICES_RUNTIME = (Resolve-Path 'dist/Codex Devices-win32-x64/Codex Devices.exe').Path
+          $env:DEVICES_PACKAGED = '1'
+          npm run test:window
+  mac:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix gui --ignore-scripts --no-audit --no-fund
+      - name: Test CLI transport and relay lifecycle
+        run: node --test --test-name-pattern="native clients|CLI transport|ego tunnel|ego navigation|Profile selection|first launch" test/ego.test.mjs
+      - name: Check packaged Intel Mac client
+        run: |
+          npm run build
+          DEVICES_PACKAGED=1 DEVICES_RUNTIME="$PWD/dist/Codex Devices-darwin-x64/Codex Devices.app/Contents/MacOS/Codex Devices" npm run test:window

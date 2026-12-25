@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codex Devices</title>
+<link href="panel.css" rel="stylesheet">
+<main>
+<header><span><i></i> Codex Devices</span><small id="status">未共享</small></header>
+<h1 id="heading">共享这个标签页</h1>
+<p id="site">正在核对页面…</p>
+<form id="pair">
+<label>设备名称<input id="name" required maxlength="32" autocomplete="off" placeholder="例如 办公电脑"></label>
+<label>一次性配对码<input id="code" required maxlength="20" autocomplete="off" spellcheck="false" type="password"></label>
+<label id="origins" hidden>指定网站，每行一个，最多 20 个<textarea id="sites" rows="3" placeholder="https://example.com"></textarea></label>
+<p id="explain">允许 Windows 主机读取此页面的可见正文和控件。点击、填写需逐次确认。请勿共享敏感页面。</p>
+<label id="save" hidden><input type="checkbox" id="remember">记住此浏览器，下次从应用手动开始</label>
+<button id="start" disabled>开始共享</button>
+</form>
+<section id="session" hidden>
+<p id="connected"></p>
+<div id="review" hidden>
+<h2 id="kind"></h2>
+<pre id="details"></pre>
+<p id="time"></p>
+<div class="buttons"><button id="reject" class="light">拒绝</button><button id="allow">允许一次</button></div>
+</div>
+<button id="stop" class="light">停止共享</button>
+</section>
+<p role="alert" id="message"></p>
+<footer id="footer">仅限本次连接 · 关闭窗口或跳转页面即停止</footer>
+</main>
+<script src="panel.js" type="module"></script>
+</html>

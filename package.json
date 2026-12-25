@@ -1,0 +1,30 @@
+{
+  "name": "codex-devices",
+  "version": "0.5.4",
+  "private": true,
+  "description": "Share selected folders, desktop apps and browser tabs with an MCP host over SSH.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "mcp": "node mcp.mjs",
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "test:host": "node --test --test-concurrency=1 test/relay.test.mjs test/desktop.test.mjs test/gui.test.mjs",
+    "build": "node gui/build.mjs dist",
+    "test:window": "node test/window.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "playwright": "1.64.0",
+    "sharp": "0.35.5"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/siliconwoke28-afk/codex-devices.git"
+  }
+}

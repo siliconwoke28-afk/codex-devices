@@ -1,0 +1,99 @@
+import {request} from 'node:http';
+import {setTimeout as delay} from 'node:timers/promises';
+import {readonly,validateDesktop,validateGrants} from './schema.mjs';
+import {files} from './files.mjs';
+import {appAction,describe} from './apps.mjs';
+
+export function post(port,route,data,key,signal,client='desktop') {
+  return new Promise((resolve,reject)=>{
+    const req=request({host:'127.0.0.1',port,path:route,method:'POST',signal,
+      // SSH forwards TCP unchanged. Use the relay's accepted loopback authority
+      // even when the local side of a native session chose an ephemeral port.
+      headers:{host:'127.0.0.1:27861','content-type':'application/json','x-codex-device':client,authorization:'Bearer '+key}
+    },res=>{
+      let body='';
+      res.setEncoding('utf8');
+      res.on('error',reject);
+      res.on('data',s=>{body+=s;if(body.length>262144) res.destroy(Error('Invalid response'));});
+      res.on('end',()=>{
+        if(res.statusCode!==200) return reject(Object.assign(Error('共享端已断开或请求已过期。'),
+          {network:route==='/poll'&&res.statusCode===403}));
+        try {resolve(JSON.parse(body));} catch {reject(Error('Invalid response'));}
+      });
+    });
+    const timer=setTimeout(()=>req.destroy(Object.assign(Error('设备网络连接超时。'),{network:true})),10000);
+    req.once('close',()=>clearTimeout(timer));
+    req.on('error',reject);
+    req.end(JSON.stringify(data));
+  });
+}
+
+function reason(e) {
+  if(['DECLINED','STALE_CONTROL','APP_UNAVAILABLE'].includes(e.message)) return e.message;
+  if(e.message==='Use base64 for binary data') return 'NEED_BASE64';
+  if(['EACCES','EPERM'].includes(e.code)) return 'ACCESS_DENIED';
+  return 'PATH_CHANGED';
+}
+
+// Poll during consent. Re-check the exact job immediately before executing it.
+// Consent never survives cancellation, a dropped tunnel, or a new job ID.
+export async function share({port,code,locals,name,signal,approve,log,interval=700,onReady}) {
+  const grants=locals.map(x=>x.grant);
+  validateGrants(grants);
+  const {key}=await post(port,'/pair',{name,grants},code,signal);
+  const call=(route,data={})=>post(port,route,data,key,signal);
+  if(onReady) onReady();
+  else log('共享中。输入 q 回车撤销全部授权。');
+  let pending;
+  try {
+    while(!signal.aborted) {
+      const msg=await call('/poll');
+      if(pending && pending.id!==msg.id) {
+        pending.abort.abort();
+        pending=null;
+        log('上一条请求已取消。');
+      }
+      if(msg.action) {
+        const a=msg.action;
+        const local=locals.find(l=>l.grant.id===a.grant);
+        const job={id:msg.id,abort:new AbortController(),local,a};
+        pending=job;
+        try {
+          validateDesktop(a,grants);
+          const control=describe(local,a);
+          log('请求 '+(local.grant.kind==='app'?'程序':'目录')+' '+local.root+' '+a.op+' '+(a.path||''));
+          if(a.kind==='files' && readonly.includes(a.op)) job.yes=true;
+          else approve({path:local.root,action:a,control,remaining:msg.remaining},job.abort.signal)
+            .then(ok=>{job.yes=ok===true;},()=>{job.yes=false;});
+        } catch(e) {job.error=reason(e);}
+      }
+      if(pending && (pending.error || pending.yes!==undefined)) {
+        const {id,a,local,yes,error}=pending;
+        const result={id,ok:false};
+        if(error || !yes) result.reason=error || 'DECLINED';
+        else {
+          const start=Date.now(), now=await call('/poll');
+          if(now.id!==id || now.remaining-(Date.now()-start)<(a.kind==='app'?10000:2000)) {
+            pending.abort.abort();
+            pending=null;
+            if(now.id && now.id!==id) throw Error('请求已更换，重新连接后再试。');
+            if(now.id) await call('/result',{id,ok:false,reason:'DECLINED'});
+            continue;
+          }
+          signal.throwIfAborted();
+          try {
+            result.result=a.kind==='files'?files(local,a):await appAction(local,a);
+            result.ok=true;
+          } catch(e) {result.reason=reason(e);}
+        }
+        log(result.ok?'操作完成。':'未完成 '+result.reason);
+        await call('/result',result);
+        pending=null;
+      }
+      await delay(interval,undefined,{signal});
+    }
+  } finally {
+    pending?.abort.abort();
+    await post(port,'/stop',{},key,AbortSignal.timeout(1200)).catch(()=>{});
+  }
+}
