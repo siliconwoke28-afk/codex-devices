@@ -1,8 +1,8 @@
 {
   "name": "codex-devices",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "private": true,
-  "description": "Share selected folders, desktop apps and browser tabs with an MCP host over SSH.",
+  "description": "Share folders, apps and browser tabs and schedule Blender renders across devices over SSH and MCP.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -10,7 +10,7 @@
   "scripts": {
     "mcp": "node mcp.mjs",
     "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
-    "test:host": "node --test --test-concurrency=1 test/relay.test.mjs test/desktop.test.mjs test/gui.test.mjs",
+    "test:host": "node --test --test-concurrency=1 test/relay.test.mjs test/desktop.test.mjs test/gui.test.mjs test/render.test.mjs",
     "build": "node gui/build.mjs dist",
     "test:window": "node test/window.mjs"
   },

@@ -12,6 +12,12 @@ Use GitHub's **Security → Report a vulnerability** for private reports. Includ
 - Always-allow settings can be revoked locally. Use a separate SSH alias for each host, even after replacing hardware. An alias can be reassigned. Review grants before changing SSH settings. Stop sharing before replacing a local web service.
 - Stop sharing to reject future requests. A running operation may complete and previously returned data cannot be recalled. Sleep interrupts the connection. Only use background, lock and reconnect options when you understand their consequences.
 
+## Blender
+
+- Use trusted, self-contained scenes and trusted renderers. The host relays the scene and image in memory. The selected computer receives the scene in a temporary directory. The source client writes a temporary file beside the destination, verifies its digest and publishes it without overwriting an existing file. A crash can leave temporary files behind.
+- The renderer runs the locally selected Blender application with fixed arguments, factory settings, offline mode and Python auto-execution disabled. These switches do not isolate the application. A project can reference files or direct other outputs outside the working directory. Use a dedicated low-privilege account for rendering. Never accept untrusted projects or enable automatic approval on an untrusted host.
+- The folder's write policy applies to the returned image. Allowing a whole writable folder also allows the other supported file operations there. Prefer a dedicated project folder. Always-allow for Blender permits the connected host to render future scenes and receive results whenever sharing is active.
+
 ## Packaging
 
 Never publish generated client packages. They contain connection metadata and a public host key. The repository should contain no user choices, browser links, host keys or server addresses. Run the repository checks before pushing. Review third-party notices when distributing packaged applications.

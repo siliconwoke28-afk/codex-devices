@@ -1,7 +1,7 @@
 {
   "name": "codex-devices",
   "productName": "Codex Devices",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "main": "main.mjs",

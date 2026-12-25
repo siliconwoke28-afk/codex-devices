@@ -1,5 +1,7 @@
 import {validateDesktop,validateGrants} from './desktop/schema.mjs';
 import http from 'node:http';
+import {discover,request} from './peers.mjs';
+import {scheduler,renderChannel,capable,validateTask} from './scheduler.mjs';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -73,12 +75,12 @@ export function validateAction(action,device={}) {
   if (Object.keys(action).some(k => !keys.includes(k))) fail('Unexpected argument');
 }
 
-async function readBody(req) {
+async function readBody(req,large=false) {
   const chunks = [];
   let bytes = 0;
   for await (const part of req) {
     bytes += part.length;
-    if (bytes > 256 * 1024) fail('Request too large');
+    if (bytes > (large?2*1024*1024:256*1024)) fail('Request too large');
     chunks.push(part);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -86,7 +88,7 @@ async function readBody(req) {
 
 // One foreground SSH session owns one relay. Only the local MCP process
 // receives the control secret. The extension exchanges a separate one-use code.
-export async function startRelay({slot, desktop = false, ego = false, dir = registry, ttl = 12000, timeout = 40000, onEnd, onPair}) {
+export async function startRelay({slot, desktop = false, ego = false, dir = registry, ttl = 12000, timeout = 40000, renderInterval, onEnd, onPair}) {
   if(ego&&desktop)fail('Conflicting device modes');
   if (!Number.isInteger(slot) || slot < 1 || slot > 16) fail('Choose a device slot from 1 to 16');
   const port = 27960 + slot;
@@ -95,6 +97,13 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
   const pairingEnds = Date.now() + (desktop ? 30000 : 5 * 60_000);
   let session, job, timer, stopped = false;
   const file = path.join(dir, randomUUID() + '.json');
+  async function findSource(id){
+    const peer=(await discover(dir)).find(p=>p.device.id===id);
+    if(!peer)return;
+    return {device:peer.device,
+      send:(action,signal)=>request(peer.entry,'/transfer',{device:id,action},65000,signal),
+      online:async()=>{try{return (await request(peer.entry,'/status',{},5000)).device?.id===id;}catch{return false;}}};
+  }
   function finish(result) {
     if (!job) return;
     const current = job;
@@ -105,6 +114,8 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
   function disconnect() {
     finish({error:'Device disconnected. Check the device before retrying.'});
     if (session && !stopped && onEnd) setTimeout(onEnd,500);
+    session?.scheduler?.close();
+    session?.render?.close();
     session = null;
   }
   function expire() {
@@ -127,10 +138,31 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
       const isControl = !origin && auth === 'Bearer '+control;
       const allowed=desktop||ego ? !origin && req.headers['x-codex-device']===(ego?'ego':'desktop') : validOrigin.test(origin || '');
       if (!isControl && !allowed) return send({error:'Forbidden'},403);
-      const data = await readBody(req);
+      const large=desktop&&((isControl&&req.url==='/transfer')||
+        (req.url==='/render/result'&&session&&auth==='Bearer '+session.key));
+      const data = await readBody(req,large);
       expire();
       if (isControl) {
-        if (req.url === '/status') return send({device:session?.device || null});
+        if (req.url === '/status') return send({device:session?.scheduler?
+          {...session.device,renderQueue:session.scheduler.summary()}:session?.device||null});
+        if(req.url==='/transfer'||req.url==='/tasks'){
+          const peer=session;
+          if(!peer?.render||data.device!==peer.device.id)return send({error:'SESSION_ENDED'},409);
+          if(req.url==='/transfer'){
+            if(!['source','save','publish','discard'].includes(data.action?.op))return send({error:'Invalid transfer'},400);
+            const cancel=new AbortController();
+            res.once('close',()=>cancel.abort());
+            try{return send(await peer.render.dispatch(data.action,cancel.signal));}
+            catch(e){return send({error:e.message},409);}
+          }
+          if(!peer.scheduler)return send({error:'No Blender renderer'},409);
+          if(data.op==='submit'){
+            const source=await findSource(data.task?.source);
+            validateTask(data.task,source?.device);
+          }
+          try{return send({result:peer.scheduler.request(data)});}
+          catch(e){return send({error:e.message},409);}
+        }
         if (req.url !== '/action' || !session || session.device.id !== data.device) return send({error:'Device unavailable'},409);
         if(desktop) validateDesktop(data.action,session.device.grants);
         else validateAction(data.action,session.device);
@@ -151,6 +183,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
         if(desktop) {
           validateGrants(data.grants);
           Object.assign(device,{type:'desktop',grants:data.grants});
+          if(data.renderProtocol===1)device.renderProtocol=1;
         } else if(ego) {
           if(data.scope!=='all'||data.engine!=='ego')fail('Expected a dedicated ego workspace');
           Object.assign(device,{type:'browser',engine:'ego',scope:'all',sites:[]});
@@ -166,11 +199,27 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
         }
         code = null;
         session = {origin, key:token(), device, seen:Date.now()};
+        if(device.renderProtocol===1){
+          session.render=renderChannel(device.grants);
+          if(capable(device))session.scheduler=scheduler({device,dispatch:session.render.dispatch,find:findSource,interval:renderInterval});
+        }
         onPair?.();
         return send({key:session.key,device});
       }
       if (!session || session.origin !== origin || auth !== 'Bearer '+session.key) return send({error:'Session expired'},403);
       session.seen = Date.now();
+      if(session.render&&req.url==='/render/poll'){
+        const peer=session;
+        if(data.wait===true){
+          const cancel=new AbortController();
+          res.once('close',()=>cancel.abort());
+          await peer.render.waitForWork(cancel.signal);
+          if(cancel.signal.aborted)return;
+          if(peer!==session)return send({error:'Session expired'},403);
+        }
+        return send(peer.render.poll());
+      }
+      if(session.render&&req.url==='/render/result')return send(session.render.reply(data));
       if (req.url === '/stop') { disconnect(); return send({stopped:true}); }
       if (req.url === '/poll') {
         if (!job) return send({id:null});
@@ -207,7 +256,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
       send({error:'Invalid or expired request'},409);
     } catch { send({error:'Invalid input'},400); }
   });
-  server.requestTimeout = 8000;
+  server.requestTimeout = desktop?30000:8000;
   server.headersTimeout = 8000;
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   await new Promise((resolve,reject) => {

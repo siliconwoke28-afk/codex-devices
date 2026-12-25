@@ -25,16 +25,20 @@ function inspect(file,missing=false) {
   safe(fs.realpathSync.native(file)===file);
   return s;
 }
+const winBlender=root=>process.platform==='win32'&&/^blender\.exe$/i.test(path.basename(root));
+const macBlender=root=>process.platform==='darwin'&&/^blender\.app$/i.test(path.basename(root))&&
+  inspect(path.join(root,'Contents','MacOS','Blender')).isFile();
 export function grantLocal(input,kind,write=false) {
   safe(path.isAbsolute(input) && !input.startsWith('\\\\') && !input.startsWith('//'));
   const root=fs.realpathSync.native(input);
   safe(root!==path.parse(root).root && !root.startsWith('\\\\'));
   const s=inspect(root);
   if(kind==='folder') safe(s.isDirectory() && typeof write==='boolean');
-  else safe(kind==='app' && (process.platform==='win32' && s.isFile() && /\.exe$/i.test(root) ||
+  else safe(['app','blender'].includes(kind) && (process.platform==='win32' && s.isFile() && /\.exe$/i.test(root) ||
       process.platform==='darwin' && s.isDirectory() && /\.app$/i.test(root)));
+  if(kind==='blender')safe(winBlender(root)||macBlender(root));
   const grant={id:randomUUID(),kind,label:path.basename(root),...(kind==='folder'?{write}:{})};
-  return {root,grant,pin:identity(s),app:kind==='app'?appPin(root,s):undefined};
+  return {root,grant,pin:identity(s),app:kind!=='folder'?appPin(root,s):undefined};
 }
 export function checkRoot(local) {
   const stat=inspect(local.root);
@@ -42,7 +46,7 @@ export function checkRoot(local) {
   if(local.app!==undefined) safe(appPin(local.root,stat)===local.app);
 }
 
-function resolve(local,name,missing=false) {
+export function resolve(local,name,missing=false) {
   checkRoot(local);
   let file=local.root;
   const items=parts(name,true);

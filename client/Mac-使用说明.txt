@@ -1,4 +1,7 @@
-Codex Devices 0.5.4 · Intel Mac
+Codex Devices 0.6.0 · Intel Mac
+
+跨设备渲染
+发起电脑把素材打包进 .blend，选择所在文件夹并切换为读写。渲染机在「本机授权 → Blender 渲染」选择 Blender.app 或 blender.exe，只接收可信工程。两台电脑连接同一主机、使用不同编号。要求主机和双方客户端均为 0.6.0 或更高版本。让 Codex 指定渲染机、帧号和新的 PNG 文件名。两端保持共享，成品存回发起电脑。
 
 一、首次打开
 解压后打开 Codex Devices.app。公开版内置运行环境，请先配置系统 SSH 和主机端 MCP。

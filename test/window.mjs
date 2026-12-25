@@ -52,12 +52,26 @@ try{
   await page.click('#apps .access');
   await page.click('#policyCancel');
   assert.equal(await page.locator('#apps .access.saved').count(),0);
-  for(const kind of ['folders','apps']){
+  const mac=process.platform==='darwin';
+  const blender=path.join(dir,mac?'Blender.app':'blender.exe');
+  if(mac)fs.mkdirSync(path.join(blender,'Contents','MacOS'),{recursive:true});
+  fs.writeFileSync(mac?path.join(blender,'Contents','MacOS','Blender'):blender,'fixture');
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},blender);
+  await page.click('#addBlender');
+  await page.locator('#blenders strong').waitFor();
+  assert.ok(await page.locator('#addBlender').isDisabled());
+  for(const kind of ['folders','apps','blenders']){
     await page.click('#'+kind+' .access');
     await page.click('#policySave');
     await page.locator('#'+kind+' .access.saved').waitFor();
   }
+  const native=await page.evaluate(async()=>(await window.devices.request('state')).state);
+  await app.evaluate(({BrowserWindow},state)=>BrowserWindow.getAllWindows()[0].webContents.send('state',{...state,
+    render:{phase:'rendering',frame:18,client:'Studio',scene:'Camera.blend',progress:53}}),native);
+  await page.locator('#renderState').filter({hasText:'53%'}).waitFor();
+  assert.equal(await page.locator('#renderProgress').getAttribute('value'),'53');
   await capture(page,'populated');
+  await app.evaluate(({BrowserWindow},state)=>BrowserWindow.getAllWindows()[0].webContents.send('state',state),native);
   await page.click('#webTab');
   if(process.platform==='darwin'){
     await page.getByText('检测 ego(lite)',{exact:true}).waitFor();
@@ -102,7 +116,7 @@ try{
   await app.close();app=null;
   page=await boot();
   assert.equal(await page.locator('#status').innerText(),'未共享');
-  assert.equal(await page.locator('.access.saved').count(),2);
+  assert.equal(await page.locator('.access.saved').count(),3);
   await page.click('#settings');
   for(const id of ['background','keepLocked','reconnect'])assert(await page.isChecked('#'+id));
   await page.click('#cancel');
@@ -113,9 +127,10 @@ try{
   assert.equal(await page.locator('#range').inputValue(),'all');
   await page.click('#localTab');
   assert.equal(await page.locator('.permission').first().innerText(),'读写');
-  assert.equal(await page.locator('li strong').count(),2);
+  assert.equal(await page.locator('li strong').count(),3);
   await page.click('#folders button.plain');
   await page.click('#apps button.plain');
+  await page.click('#blenders button.plain');
   await page.waitForFunction(()=>document.querySelector('#share').disabled);
   console.log('Window, picker results, access mode, restart without sharing and removal passed.');
 }finally{

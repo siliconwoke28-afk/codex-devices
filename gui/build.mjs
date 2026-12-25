@@ -17,7 +17,7 @@ delete metadata.devDependencies;
 fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({...metadata,main:'gui/main.mjs'}));
 for(const [folder,files] of [
   ['gui',['index.html','window.js','style.css','preload.cjs','main.mjs','model.mjs','link.mjs','ego.mjs','ego-runner.mjs','icon.png','menuTemplate.png']],
-  ['desktop',['apps.mjs','files.mjs','schema.mjs','session.mjs','tunnel.mjs','mac.js','windows.ps1']]
+  ['desktop',['render.mjs','render-schema.mjs','apps.mjs','files.mjs','schema.mjs','session.mjs','tunnel.mjs','mac.js','windows.ps1']]
 ])for(const file of files)fs.copyFileSync(path.join(here,'..',folder,file),path.join(dir,folder,file));
 const [result]=await packager({
   name,dir,out:output,platform:process.platform,arch:'x64',electronVersion:'45.8.2',

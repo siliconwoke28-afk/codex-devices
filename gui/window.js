@@ -21,7 +21,7 @@ function icon(name){
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(icon(el.dataset.icon)));
 let state,web=false,reviewId;
 const labels={idle:'未共享',connecting:'正在连接',pairing:'等待配对',active:'共享中',retrying:'等待重连'};
-const accessScope=kind=>kind==='app'?'始终允许对此应用启动、聚焦、读取界面、点击、填写和关闭，包括可能触发的命令。':
+const accessScope=kind=>kind==='blender'?'始终允许这台服务器发送工程、调用 Blender 渲染并取回 PNG。工程可能访问本机其他文件，只接收可信工程。':kind==='app'?'始终允许对此应用启动、聚焦、读取界面、点击、填写和关闭，包括可能触发的命令。':
   '始终允许此文件夹及其子目录的写入、替换、移动、暂存和恢复，包括隐藏文件。';
 let policyId;
 function policy(item){
@@ -31,7 +31,7 @@ function policy(item){
   text('policyScope',accessScope(item.kind));
   $('policy').showModal();
 }
-const verbs={open:'打开网址',navigate:'跳转网页',click:'点击网页控件',fill:'填写网页',launch:'启动应用',focus:'切到前台',inspect:'读取窗口文字和控件',set:'填写控件',press:'点击控件',close:'关闭应用',
+const verbs={begin:'调用 Blender 渲染单帧并返回 PNG',save:'接收新的渲染结果',open:'打开网址',navigate:'跳转网页',click:'点击网页控件',fill:'填写网页',launch:'启动应用',focus:'切到前台',inspect:'读取窗口文字和控件',set:'填写控件',press:'点击控件',close:'关闭应用',
   mkdir:'创建目录',write:'写入文件',move:'移动项目',trash:'移入暂存区',copy:'复制文件',restore:'恢复项目'};
 const el=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const text=(id,value)=>{$(id).textContent=value;};
@@ -56,12 +56,12 @@ function list(id,kind,help,locked){
   group.replaceChildren();
   if(!items.length) {
     const row=el('li','');row.className='empty';
-    row.append(icon(kind),el('span',help));group.append(row);
+    row.append(icon(kind==='blender'?'app':kind),el('span',help));group.append(row);
   }
   for(const item of items) {
     const row=el('li',''),details=el('div',''),p=el('span',item.path);
     p.className='path';
-    details.append(el('strong',item.label),p);row.append(icon(kind),details);
+    details.append(el('strong',item.label),p);row.append(icon(kind==='blender'?'app':kind),details);
     const mode=el('button',item.write?'读写':'只读');
     mode.className='permission'+(item.write?' edit':'');
     if(kind==='folder'){
@@ -71,7 +71,7 @@ function list(id,kind,help,locked){
       mode.onclick=()=>send('toggle',item.id);
       row.append(mode);
     }
-    if(kind==='app'||item.write){
+    if(kind==='app'||kind==='blender'||item.write){
       const permission=el('button',item.always?'始终允许 · 撤销':'逐次确认 · 更改');
       permission.className='access'+(item.always?' saved':'');
       permission.title=item.always?(locked?'撤销并停止本机共享':'改回逐次确认'):'改为始终允许';
@@ -114,7 +114,7 @@ function consent(review) {
   const box=$('details');box.replaceChildren();
   for(const [label,value] of [['授权目标',review.path],['相对路径',review.relative],['目标路径',review.to],
     ['控件',review.control&&review.control.role+' · '+review.control.label],
-    [review.encoding==='base64'?'文件内容（Base64）':'写入内容',review.text]]){
+    [['begin','save'].includes(review.op)?'任务信息':review.encoding==='base64'?'文件内容（Base64）':'写入内容',review.text]]){
     if(value===undefined)continue;
     const safe=String(value).replace(/[\u202a-\u202e\u2066-\u2069]/g,'�');
     box.append(el('dt',label),el('dd',safe||'（空内容）'));
@@ -141,6 +141,16 @@ function render(s) {
   $('addFolder').disabled=$('addApp').disabled=locked||n>=16;
   list('folders','folder','添加后默认只读，点击「只读」可切换为读写。',locked);
   list('apps','app','选择应用后，可改为始终允许。',locked);
+  const enabled=s.items.some(item=>item.kind==='blender');
+  $('addBlender').disabled=locked||n>=16||enabled;
+  list('blenders','blender','只在渲染机上选择 Blender。发起电脑只需共享读写文件夹。',locked);
+  const r=s.render,bar=$('renderProgress');
+  bar.hidden=!r;
+  if(r?.progress)bar.value=r.progress;
+  else bar.removeAttribute('value');
+  const stages={uploading:'正在接收工程',rendering:'正在渲染',ready:'正在回传',failed:'渲染失败'};
+  text('renderState',r?r.client+' · '+r.scene+' · 第 '+r.frame+' 帧 · '+stages[r.phase]+
+    (r.progress?' '+r.progress+'%':''):enabled?'仅接收可信工程。Blender 可访问本机其他文件。停止共享会取消渲染。':'');
   text('activity',d.phase==='active'?d.message:'');
   const ego=s.engine==='ego',detected=s.profiles.length>0;
   $('egoPanel').hidden=!ego;$('chromePanel').hidden=ego;
@@ -219,6 +229,7 @@ $('import').onclick=async()=>{if(await send('pick','config')&&state.pinned)$('pr
 $('remember').onchange=e=>send('settings',{...state.settings,remember:e.target.checked});
 $('localTab').onclick=()=>{web=false;render(state);};
 $('webTab').onclick=()=>{web=true;render(state);};
+$('addBlender').onclick=()=>send('pick','blender');
 $('addApp').onclick=()=>send('pick','app');
 $('addFolder').onclick=()=>send('pick','folder');
 $('extension').onclick=()=>send('extension');

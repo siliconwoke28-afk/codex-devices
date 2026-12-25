@@ -7,13 +7,14 @@ const check=ok=>{if(!ok) throw Error('Invalid desktop request');};
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 export function validateGrants(grants) {
   check(Array.isArray(grants) && grants.length>0 && grants.length<=16);
+  check(grants.filter(g=>g?.kind==='blender').length<=1);
   const ids=new Set();
   for(const g of grants) {
     check(g && Object.keys(g).every(k=>['id','kind','label','write'].includes(k)));
     check(typeof g.id==='string' && uuid.test(g.id) && !ids.has(g.id));
     ids.add(g.id);
     check(typeof g.label==='string' && g.label.length>0 && g.label.length<=255 && !/[\p{C}\\/]/u.test(g.label));
-    check(g.kind==='folder'?typeof g.write==='boolean':g.kind==='app' && g.write===undefined);
+    check(g.kind==='folder'?typeof g.write==='boolean':['app','blender'].includes(g.kind) && g.write===undefined);
   }
 }
 

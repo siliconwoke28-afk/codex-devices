@@ -2,6 +2,8 @@ import {request} from 'node:http';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readonly,validateDesktop,validateGrants} from './schema.mjs';
 import {files} from './files.mjs';
+import {renderClient} from './render.mjs';
+import {validateRender} from './render-schema.mjs';
 import {appAction,describe} from './apps.mjs';
 
 export function post(port,route,data,key,signal,client='desktop') {
@@ -14,14 +16,14 @@ export function post(port,route,data,key,signal,client='desktop') {
       let body='';
       res.setEncoding('utf8');
       res.on('error',reject);
-      res.on('data',s=>{body+=s;if(body.length>262144) res.destroy(Error('Invalid response'));});
+      res.on('data',s=>{body+=s;if(body.length>(route==='/render/poll'?2*1024*1024:262144)) res.destroy(Error('Invalid response'));});
       res.on('end',()=>{
         if(res.statusCode!==200) return reject(Object.assign(Error('共享端已断开或请求已过期。'),
-          {network:route==='/poll'&&res.statusCode===403}));
+          {network:res.statusCode===403&&(route==='/poll'||route.startsWith('/render/'))}));
         try {resolve(JSON.parse(body));} catch {reject(Error('Invalid response'));}
       });
     });
-    const timer=setTimeout(()=>req.destroy(Object.assign(Error('设备网络连接超时。'),{network:true})),10000);
+    const timer=setTimeout(()=>req.destroy(Object.assign(Error('设备网络连接超时。'),{network:true})),route.startsWith('/render/')?30000:10000);
     req.once('close',()=>clearTimeout(timer));
     req.on('error',reject);
     req.end(JSON.stringify(data));
@@ -35,12 +37,63 @@ function reason(e) {
   return 'PATH_CHANGED';
 }
 
+async function renderLoop({call,signal,locals,approve,launch,notify,interval}){
+  const worker=renderClient({signal,launch,notify});
+  let pending;
+  try{
+    while(!signal.aborted){
+      const msg=await call('/render/poll',{wait:!pending});
+      if(pending&&pending.id!==msg.id){pending.abort.abort();pending=null;}
+      if(msg.action){
+        const a=msg.action;
+        const local=locals.find(l=>l.grant.id===a.grant);
+        const job=pending={id:msg.id,abort:new AbortController()};
+        const active=AbortSignal.any([signal,job.abort.signal,AbortSignal.timeout(Math.max(1,msg.remaining-300))]);
+        job.work=(async()=>{
+          validateRender(a,locals.map(l=>l.grant));
+          if(a.op==='begin'||(a.op==='save'&&!a.offset)){
+            const action={kind:'render',op:a.op,path:a.path,text:a.op==='begin'?
+              a.client+' · '+a.size+' bytes · frame '+a.frame:a.size+' bytes · PNG'};
+            if(!await approve({action,path:local.root,remaining:msg.remaining},active))throw Error('DECLINED');
+            active.throwIfAborted();
+            const current=await call('/render/poll');
+            if(current.id!==job.id||current.remaining<1000)throw Error('DECLINED');
+          }
+          active.throwIfAborted();
+          const result=await worker.execute(local,a);
+          job.reply={id:job.id,ok:true,result};
+        })().catch(e=>{
+          const failure=['OUTPUT_EXISTS','CHECKSUM_MISMATCH','RENDER_BUSY','SCENE_CHANGED','RENDER_INVALID'].includes(e.message)?e.message:reason(e);
+          job.reply={id:job.id,ok:false,reason:failure};
+        });
+      }
+      if(pending&&!pending.reply)await Promise.race([pending.work,delay(interval,undefined,{signal})]);
+      if(pending?.reply){
+        const reply=pending.reply;
+        pending.abort.abort();
+        pending=null;
+        await call('/render/result',reply);
+      }else if(!pending&&msg.id)await delay(interval,undefined,{signal});
+    }
+  }finally{
+    pending?.abort.abort();
+    await worker.close();
+  }
+}
+
 // Poll during consent. Re-check the exact job immediately before executing it.
 // Consent never survives cancellation, a dropped tunnel, or a new job ID.
-export async function share({port,code,locals,name,signal,approve,log,interval=700,onReady}) {
+export async function share({port,code,locals,name,signal,approve,log,interval=700,onReady,launch,notify}) {
   const grants=locals.map(x=>x.grant);
   validateGrants(grants);
-  const {key}=await post(port,'/pair',{name,grants},code,signal);
+  const canRender=grants.some(g=>g.kind==='blender'||g.write);
+  const paired=await post(port,'/pair',{name,grants,...(canRender?{renderProtocol:1}:{})},code,signal);
+  const {key}=paired;
+  const channel=new AbortController();
+  signal=AbortSignal.any([signal,channel.signal]);
+  const renders=paired.device.renderProtocol===1?renderLoop({signal,locals,approve,launch,notify,
+    interval:Math.min(interval,400),call:(route,data={})=>post(port,route,data,key,signal)
+  }).catch(error=>{channel.abort(error);}):null;
   const call=(route,data={})=>post(port,route,data,key,signal);
   if(onReady) onReady();
   else log('共享中。输入 q 回车撤销全部授权。');
@@ -92,8 +145,14 @@ export async function share({port,code,locals,name,signal,approve,log,interval=7
       }
       await delay(interval,undefined,{signal});
     }
+    signal.throwIfAborted();
+  } catch(e){
+    if(channel.signal.aborted)throw channel.signal.reason;
+    throw e;
   } finally {
+    channel.abort();
     pending?.abort.abort();
+    await renders;
     await post(port,'/stop',{},key,AbortSignal.timeout(1200)).catch(()=>{});
   }
 }

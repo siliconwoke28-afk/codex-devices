@@ -18,7 +18,7 @@ for(const name of ['manifest.json','start.js','wake.js','browser.js','panel.js',
 }
 files.set('desktop.json',JSON.stringify({target:user+'@'+host,relay})+'\n');
 for(const name of ['Desktop-Windows.cmd','Desktop-Mac.command','desktop/launch.mjs','desktop/files.mjs','desktop/apps.mjs',
-  'desktop/session.mjs','desktop/schema.mjs','desktop/tunnel.mjs','desktop/windows.ps1','desktop/mac.js']) {
+  'desktop/session.mjs','desktop/render.mjs','desktop/render-schema.mjs','desktop/schema.mjs','desktop/tunnel.mjs','desktop/windows.ps1','desktop/mac.js']) {
   files.set(name,name.endsWith('.cmd')?read(name).replaceAll('\n','\r\n'):read(name));
 }
 files.set('host.pub','codex-devices ssh-ed25519 '+publicKey+'\n');

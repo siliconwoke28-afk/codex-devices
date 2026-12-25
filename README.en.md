@@ -42,6 +42,7 @@ In the GUI, remembered choices and persistent approvals are distinct. 始终允�
 | --- | --- |
 | `devices_list` | Discover sessions and grants. Use exact IDs even if display names match. |
 | `device_files` | List, read, write, mkdir, move, copy, trash and restore. Relative paths only. Use `.` for the root. Reads support offsets. Writes up to 32 KiB require the latest revision when replacing a file. Trash renames items within the shared directory. |
+| `device_render` | Queue Blender stills, auto-select an authorized renderer, inspect status and cancel. See the [render guide](docs/render.md). |
 | `device_app` | Launch, focus, inspect, press, set and close. Use a fresh reference from inspect. Native app support varies with macOS Accessibility and Windows UI Automation. |
 | `device_browser` | Use tabs or open, then a numeric tab ID for snapshot, navigate, focus, reload, scroll, click or fill. Use a fresh snapshot before a mutation. On an unconfirmed navigation check the page before retrying. |
 | `device_snapshot`, `device_click`, `device_fill` | Single-tab extension mode. Click and fill require local confirmation. |

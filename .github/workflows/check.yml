@@ -41,6 +41,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm ci --prefix gui --ignore-scripts --no-audit --no-fund
+      - run: node --test test/render.test.mjs
       - name: Test CLI transport and relay lifecycle
         run: node --test --test-name-pattern="native clients|CLI transport|ego tunnel|ego navigation|Profile selection|first launch" test/ego.test.mjs
       - name: Check packaged Intel Mac client

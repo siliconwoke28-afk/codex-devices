@@ -31,6 +31,12 @@
       <div class="bar"><h2>应用程序</h2><button id="addApp"><i data-icon="plus"></i>添加应用</button></div>
       <ul id="apps"></ul>
     </div>
+    <div class="group">
+      <div class="bar"><h2>Blender 渲染</h2><button id="addBlender"><i data-icon="plus"></i>选择 Blender</button></div>
+      <ul id="blenders"></ul>
+      <p id="renderState" aria-live="polite"></p>
+      <progress id="renderProgress" max="100" hidden></progress>
+    </div>
     <label class="remember"><input type="checkbox" id="remember">同时记住其余项目，下次手动开始共享</label>
     <p>“始终允许”会单独保存在本机，仅对当前服务器生效。点绿色按钮可撤销。</p>
     <p id="activity" aria-live="polite"></p>
@@ -87,7 +93,7 @@
   </form>
 </dialog>
 <dialog id="prefs" aria-labelledby="prefsTitle">
-  <h2 id="prefsTitle">连接设置 · 0.5.4</h2>
+  <h2 id="prefsTitle">连接设置 · 0.6.0</h2>
   <p>桌面和浏览器各占用一个设备编号。多台电脑同时连接时，请选择不同编号。</p>
   <form id="form">
     <label>设备名称<input id="name" required maxlength="32" autocomplete="off"></label>

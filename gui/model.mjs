@@ -9,7 +9,7 @@ import {localPorts,readProfiles,shareEgo} from './ego.mjs';
 
 const idle=()=>({phase:'idle',message:''});
 const identity=({target,relay,pub})=>createHash('sha256').update(JSON.stringify([target,relay,pub])).digest('hex');
-const canTrust=item=>item.grant.kind==='app'||item.grant.write===true;
+const canTrust=item=>['app','blender'].includes(item.grant.kind)||item.grant.write===true;
 const slot=n=>Number.isInteger(n)&&n>0&&n<=16;
 const validName=s=>typeof s==='string'&&/^[\p{L}\p{N} _.-]{1,32}$/u.test(s)&&s.trim();
 const mac=process.platform==='darwin';
@@ -58,7 +58,7 @@ export class Devices {
     if(config) this.settings.target=config.target;
   }
   state() {
-    return {settings:{...this.settings},pinned:!!this.config,desktop:this.desktop,browser:this.browser,scope:this.scope,
+    return {settings:{...this.settings},pinned:!!this.config,desktop:this.desktop,render:this.render,browser:this.browser,scope:this.scope,
       saved:this.link?.saved(this.host()),
       engine:this.engine,profileId:this.profileId,profiles:this.profiles,detecting:!!this.detection,egoAccess:this.egoAccess,
       items:this.locals.map(l=>({...l.grant,path:l.root,always:!!l.always})),review:this.pending?.review};
@@ -163,7 +163,8 @@ export class Devices {
     if(this.jobs.desktop||this.retry.desktop) throw Error('请先停止本机共享，再修改授权。');
     const current=this.locals.find(l=>l.grant.id===id);
     if(op==='add') {
-      if(!['folder','app'].includes(kind)||this.locals.length>=16)throw Error('最多可添加 16 项。');
+      if(kind==='blender'&&this.locals.some(l=>l.grant.kind==='blender'))throw Error('只可选择一个 Blender。');
+      if(!['folder','app','blender'].includes(kind)||this.locals.length>=16)throw Error('最多可添加 16 项。');
       const item=grantLocal(root,kind,false);
       if(this.locals.some(l=>l.root===item.root)) throw Error('已经添加了这个项目。');
       validateGrants([item.grant]);
@@ -226,6 +227,7 @@ export class Devices {
     clearTimeout(job?.timer);
     job?.abort();
     if(type==='browser'&&!retrying)this.releaseSpace();
+    if(type==='desktop')this.render=null;
     this[type]={phase:'idle',message};
     if(this.pending?.type===type)this.answer(this.pending.review.id,false);
     this.update();
@@ -344,6 +346,7 @@ export class Devices {
         return;
       }
       await this.session({...connection,name,locals,signal:job.signal,onReady:paired,
+        notify:render=>{if(live()){this.render=render;this.update();}},
         approve:(data,signal)=>live()?this.approve(data,signal):Promise.resolve(false),
         log:line=>{
           if(!live())return;

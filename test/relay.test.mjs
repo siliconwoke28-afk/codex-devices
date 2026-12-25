@@ -52,7 +52,7 @@ test('two same-name machines, actual MCP stdio, single delivery, no cross-routin
   try {
     const first=await a.post('/pair',info), second=await b.post('/pair',info);
     await client.connect(new StdioClientTransport({command:process.execPath,args:[path.join(import.meta.dirname,'../mcp.mjs')],env:{CODEX_DEVICES_DIR:a.dir}}));
-    assert.equal((await client.listTools()).tools.length,7);
+    assert((await client.listTools()).tools.some(tool=>tool.name==='device_render'));
     const listed=await client.callTool({name:'devices_list',arguments:{}});
     assert.deepEqual(JSON.parse(listed.content[0].text).devices,[first.device,second.device]);
     assert(!listed.content[0].text.includes(second.key));

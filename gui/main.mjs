@@ -53,7 +53,7 @@ async function pick(kind) {
   try {
     const folder=kind==='folder',config=kind==='config';
     const result=await dialog.showOpenDialog(win,{
-      title:config?'选择配套的 desktop.json':folder?'选择要共享的文件夹':'选择允许操作的应用',
+      title:config?'选择配套的 desktop.json':folder?'选择要共享的文件夹':kind==='blender'?'选择 Blender 渲染程序':'选择允许操作的应用',
       defaultPath:config?app.getPath('downloads'):folder?app.getPath('documents'):mac?'/Applications':undefined,
       properties:folder?['openDirectory']:['openFile'],
       filters:folder?[]:[{name:config?'连接配置':'应用程序',extensions:[config?'json':mac?'app':'exe']}]
@@ -82,7 +82,7 @@ async function handle(op,data){
   else if(op==='stopAll')model.stopAll();
   else if(op==='stop'&&['desktop','browser'].includes(data))model.stop(data);
   else if(picking||model.pending)throw Error('请先完成当前选择或确认。');
-  else if(op==='pick'&&['app','folder','config'].includes(data))await pick(data);
+  else if(op==='pick'&&['app','blender','folder','config'].includes(data))await pick(data);
   else if(op==='settings')model.configure(data);
   else if(op==='engine'||op==='profile')model.selectBrowser(op,data);
   else if(op==='egoAccess')model.setEgoAccess(data);
