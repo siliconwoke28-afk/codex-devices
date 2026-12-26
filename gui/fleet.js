@@ -6,12 +6,16 @@ let snapshot,refreshTimer,epoch=0,waiting=false,planned,filter='',notice='';
 const slotLabel=id=>'#'+id.split('-')[0].replace(/^pc/,'');
 const deviceLabel=d=>d.name+' · '+slotLabel(d.id);
 function switchView(view){
+  const wasChat=chatOpen;
+  chatOpen=view==='chat';
+  if(wasChat&&!chatOpen)window.chatReset?.();
   web=view==='web';
   fleetOpen=view==='fleet';
   render(state);
   document.querySelector('main').scrollTop=0;
   if(fleetOpen)refreshPanel();
-  else leaveFleet();
+  else if(!wasChat)leaveFleet();
+  if(chatOpen&&!wasChat)window.chatShow?.();
 }
 function leaveFleet(){
   epoch++;waiting=false;$('fleet').inert=false;$('fleetNo').disabled=$('dismissJob').disabled=false;snapshot=undefined;

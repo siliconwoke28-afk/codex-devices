@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="window.js"></script>
 <script defer src="fleet.js"></script>
+<script defer src="collaboration.js"></script>
 <script type="module" src="management.js"></script>
 </head>
 <body>
@@ -20,6 +21,7 @@
   <button id="localTab" aria-pressed="true"><i data-icon="desktop"></i>本机授权<b></b></button>
   <button id="webTab" aria-pressed="false"><i data-icon="globe"></i>浏览器<b></b></button>
   <button id="fleetTab" aria-pressed="false"><i data-icon="app"></i>设备与任务</button>
+  <button id="chatTab" aria-pressed="false"><i data-icon="chat"></i>Agent 协作<b></b></button>
 </nav>
 <main>
   <div id="notice" role="alert" hidden></div>
@@ -96,7 +98,90 @@
     </div>
     <p>列表按共享会话显示。同一台电脑的浏览器和本机授权分别占一个编号。断开会话将中断该会话上的任务。</p>
   </section>
+  <section id="collaboration" hidden>
+    <div class="intro">
+      <h1>Agent 协作</h1>
+      <div class="toolbar"><button id="chatRefresh">刷新</button><button id="addChannel" class="primary"><i data-icon="plus"></i>添加接单端</button></div>
+    </div>
+    <p id="chatStatus" role="status">连接 TRAE、WorkBuddy 或 DeepSeek Harness，接收任务并把回复送回 Codex。</p>
+    <div class="group" id="localAgents" hidden>
+      <div class="bar"><h2>本机接单</h2><small>锁屏或休眠时停止</small></div>
+      <ul id="workerList"></ul>
+    </div>
+    <div class="group">
+      <div class="bar"><h2>协作通道</h2><small id="channelCount"></small></div>
+      <ul id="channelList"></ul>
+    </div>
+    <div class="group">
+      <div class="bar"><h2>任务与回复</h2><small>最近 100 条</small></div>
+      <ul id="messageList"></ul>
+    </div>
+    <p>收件箱需要对方主动取件。通道到期或移除后，主机不再提供其中的记录。任务最长等待或执行 30 分钟。</p>
+  </section>
 </main>
+<dialog id="channelEditor" aria-labelledby="channelTitle">
+  <form id="channelForm">
+    <div class="intro"><h2 id="channelTitle">添加接单端</h2><button type="button" class="plain" id="channelBack">取消</button></div>
+    <div class="providerChoice" role="group" aria-label="接单程序">
+      <button type="button" data-service="trae" aria-pressed="true">TRAE</button>
+      <button type="button" data-service="workbuddy" aria-pressed="false">WorkBuddy</button>
+      <button type="button" data-service="dsh" aria-pressed="false">DSH</button>
+    </div>
+    <label>接单方式<select id="channelMode"></select></label>
+    <p id="modeHelp"></p>
+    <div id="agentFolder">
+      <div class="workerPicker">
+        <button id="pickWorkspace" type="button">检测命令并选项目</button>
+        <button id="pickCommand" type="button" class="plain">手动选择命令</button>
+      </div>
+      <small id="workspaceChoice">尚未选择项目</small>
+    </div>
+    <div id="buddyAuth" hidden>
+      <label>WorkBuddy 开放平台访问令牌<input id="buddyToken" type="password" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="OAuth access_token"></label>
+      <p>需要本地助理读取和调用权限。仅在本次连接中使用。没有令牌可选择 MCP 收件箱。</p>
+    </div>
+    <div class="channelFields">
+      <label>通道名称<input id="channelName" autocomplete="off" maxlength="32" required></label>
+      <label>有效期<select id="channelHours"><option value="1">1 小时</option><option value="24">24 小时</option><option value="168">7 天</option></select></label>
+    </div>
+    <label id="autoRow"><input id="autoAccept" type="checkbox"> 本次自动接单，允许所选 Agent 使用自身已有权限</label>
+    <p id="agentSafety"></p>
+    <div class="actions"><p id="channelError" role="alert"></p><button class="primary" id="channelApply">开始接单</button></div>
+  </form>
+</dialog>
+<dialog id="mailSetup" aria-labelledby="inboxHeading">
+  <div class="intro"><h2 id="inboxHeading">连接 MCP 收件箱</h2><button id="mailClose">完成</button></div>
+  <p id="mailTarget"></p>
+  <h3>1　将配置添加到目标 Agent</h3>
+  <p>在目标程序的 MCP 设置里添加标准输入输出服务器。保存并确认下方三个工具可用。</p>
+  <div class="workerPicker"><button id="copyInbox" class="primary">复制本机 SSH</button><button id="copyHostInbox">复制主机直连</button></div>
+  <h3>2　在目标对话里开始收件</h3>
+  <p id="takePrompt"></p>
+  <div class="workerPicker"><button id="copyPrompt">复制收件提示词</button></div>
+  <p>配置只提供收件、查状态和回复。空闲的桌面对话不会自动被唤醒。SSH 使用你已有的主机账户，只交给可信软件。</p>
+  <p id="mailNotice" role="status"></p>
+</dialog>
+<dialog id="messageComposer" aria-labelledby="messageTitle">
+  <form id="messageForm">
+    <div class="intro"><h2 id="messageTitle">发送任务</h2><button type="button" id="messageBack" class="plain">取消</button></div>
+    <p id="messageTarget"></p>
+    <label>任务内容<textarea id="messageText" rows="6" maxlength="8000" required placeholder="例如，请列出当前项目的测试入口，先不要修改文件。"></textarea></label>
+    <p id="deliveryHint"></p>
+    <div class="actions"><p id="messageError" role="alert"></p><button class="primary" id="sendMessage">发送任务</button></div>
+  </form>
+</dialog>
+<dialog id="messageReader" aria-labelledby="readerTitle">
+  <div class="intro"><h2 id="readerTitle">任务详情</h2><button id="readerClose">完成</button></div>
+  <p id="readerInfo"></p>
+  <h3>发送内容</h3><pre id="readerPrompt"></pre>
+  <h3>Agent 回复</h3><pre id="readerAnswer"></pre>
+  <p id="readerStatus" role="status"></p>
+  <div class="actions"><button id="readerCancel" hidden>取消任务</button><button id="readerNext" hidden>继续对话</button><button id="readerRefresh">刷新状态</button></div>
+</dialog>
+<dialog id="channelConfirm" aria-labelledby="channelQuestion">
+  <h2 id="channelQuestion"></h2><p id="channelDetail"></p>
+  <div class="actions"><button id="channelNo">返回</button><button id="channelYes">确认</button></div>
+</dialog>
 <dialog id="batchComposer" aria-labelledby="batchTitle">
   <form id="batchForm">
     <h2 id="batchTitle">批量派发</h2>
@@ -184,7 +269,7 @@
   </form>
 </dialog>
 <dialog id="prefs" aria-labelledby="prefsTitle">
-  <h2 id="prefsTitle">连接设置 · 1.1.0</h2>
+  <h2 id="prefsTitle">连接设置 · 1.2.0</h2>
   <p>桌面和浏览器各占用一个设备编号。多台电脑同时连接时，请选择不同编号。</p>
   <form id="form">
     <label>设备名称<input id="name" required maxlength="32" autocomplete="off"></label>
@@ -193,7 +278,7 @@
     <label class="remember"><input type="checkbox" id="background">关闭窗口后继续在菜单栏或托盘共享</label>
     <label class="remember"><input type="checkbox" id="keepLocked">锁屏时保持共享，允许已授权的后台操作</label>
     <label class="remember"><input type="checkbox" id="reconnect">网络中断或唤醒后，恢复本机和 ego 共享</label>
-    <p>休眠期间无法操作。锁屏时需要确认的请求会被拒绝。重连只恢复仍由 Agent 控制的原工作区。</p>
+    <p>Agent 协作的本机接单在锁屏或休眠时停止。其他共享在锁屏时会拒绝需确认的请求。重连只恢复仍由 Agent 控制的原工作区。</p>
     <p id="profile"></p>
     <p id="issue" role="alert"></p>
     <div class="actions"><button type="button" id="import">导入配置</button><button id="cancel" type="button">取消</button><button id="save" class="primary">保存</button></div>

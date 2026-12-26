@@ -1,3 +1,4 @@
+import {conversation,offline,channelErrors} from './channels.mjs';
 import {validateDesktop,validateGrants} from './desktop/schema.mjs';
 import http from 'node:http';
 import {taskQueue,validateCopy,panelRequest} from './platform.mjs';
@@ -179,7 +180,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
           if(data.renderProtocol===1)device.renderProtocol=1;
           if(data.frameProtocol===1&&device.renderProtocol===1)device.frameProtocol=1;
           if(data.fileProtocol===1&&device.renderProtocol===1)device.fileProtocol=1;
-          if(['1.0.0','1.1.0'].includes(data.clientVersion))device.clientVersion=data.clientVersion;
+          if(['1.0.0','1.1.0','1.2.0'].includes(data.clientVersion))device.clientVersion=data.clientVersion;
         } else if(ego) {
           if(data.scope!=='all'||data.engine!=='ego')fail('Expected a dedicated ego workspace');
           Object.assign(device,{type:'browser',engine:'ego',scope:'all',sites:[]});
@@ -279,22 +280,42 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if(process.argv[2]==='panel'){
+  if(process.argv[2]==='panel'||process.argv[2]==='worker'){
     const {createInterface}=await import('node:readline');
+    const dir=process.env.CODEX_DEVICES_DIR||registry;
     const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
-    for await(const line of lines){
-      try{
-        if(Buffer.byteLength(line)>16384)throw Error();
-        const args=JSON.parse(line);
-        const result=await panelRequest(process.env.CODEX_DEVICES_DIR||registry,args,AbortSignal.timeout(16000));
-        console.log(JSON.stringify({result}));
-      }catch(e){
-        const message=['Device offline','Queue full','Output already queued','Invalid job','Publication in progress',
-          'OUTPUT_EXISTS','Invalid agent settings','Agent access expired or revoked','Too many agents','Session unavailable or outdated',
-          'Session unavailable or full','Insufficient render capacity','Batch unavailable'].includes(e.message)?e.message:'Invalid or expired request';
-        console.log(JSON.stringify({error:message}));
+    const worker=process.argv[2]==='worker'?randomUUID():undefined;
+    const stop=new AbortController();
+    let inbox;
+    // A one-shot panel caller may half-close stdin immediately after a request.
+    // Only a foreground worker needs EOF to interrupt an idle receive.
+    for(const event of worker?['end','error','close']:['error'])process.stdin.once(event,()=>stop.abort());
+    process.stdout.once('error',()=>{stop.abort();lines.close();});
+    try{
+      for await(const line of lines){
+        try{
+          if(Buffer.byteLength(line)>(worker?200000:65536))throw Error();
+          const args=JSON.parse(line);
+          const signal=AbortSignal.any([stop.signal,AbortSignal.timeout(16000)]);
+          let result;
+          if(!worker)result=await panelRequest(dir,args,signal);
+          else if(!inbox){
+            if(args.op!=='workerStart')throw Error();
+            result=await conversation(dir,args,{worker,signal});
+            inbox=result.id;
+          }else{
+            if(!['check','receive','reply'].includes(args.op)||args.wait>10)throw Error();
+            result=await conversation(dir,args,{inbox,worker,signal});
+          }
+          console.log(JSON.stringify({result}));
+        }catch(e){
+          const message=['Device offline','Queue full','Output already queued','Invalid job','Publication in progress',
+            'OUTPUT_EXISTS','Invalid agent settings','Agent access expired or revoked','Too many agents','Session unavailable or outdated',
+            'Session unavailable or full','Insufficient render capacity','Batch unavailable',...channelErrors].includes(e.message)?e.message:'Invalid or expired request';
+          if(!stop.signal.aborted)console.log(JSON.stringify({error:message}));
+        }
       }
-    }
+    }finally{if(inbox)await offline(dir,worker).catch(()=>{});}
   }else{
   const desktop=process.argv[3]==='desktop';
   const ego=process.argv[3]==='ego';

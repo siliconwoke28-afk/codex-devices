@@ -2,6 +2,11 @@ import {app,BrowserWindow,Menu,Tray,nativeImage,ipcMain,dialog,shell,clipboard,p
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {inboxPrompt} from './agent-worker.mjs';
+import {localCli,acpAgent} from './acp.mjs';
+import {workBuddy} from './workbuddy.mjs';
+import {diagnostic} from './agent-worker.mjs';
+import {grantLocal,checkRoot} from '../desktop/files.mjs';
 import {fleetConnection,agentSshEntry} from './fleet.mjs';
 import {Devices} from './model.mjs';
 import {browserLink} from './link.mjs';
@@ -13,6 +18,58 @@ function closeFleet(){
   fleet?.close();
   fleet=connectedHost=undefined;
 }
+const selected=new Map();
+const titles={trae:'TRAE CLI',dsh:'DeepSeek Harness',workbuddy:'WorkBuddy 本地助理'};
+async function prepareAgent({provider,manual}){
+  if(!['trae','dsh'].includes(provider)||model.workers[provider]||model.locked||model.sleeping)throw Error('请先停止此接单端。');
+  const name=provider==='trae'?'traecli':'dsh';
+  picking=true;
+  try{
+    let file;
+    if(manual){
+      const opt={title:'选择本机安装的 '+name,properties:['openFile','showHiddenFiles','noResolveAliases']};
+      if(!mac)opt.filters=[{name,extensions:['exe','cmd']}];
+      const result=await dialog.showOpenDialog(win,opt);
+      if(result.canceled)return;
+      file=result.filePaths[0];
+    }
+    let cli;
+    try{cli=localCli(provider,file);}catch(e){throw Error(diagnostic(e));}
+    const result=await dialog.showOpenDialog(win,{title:'为 '+titles[provider]+' 选择可信项目',properties:['openDirectory','showHiddenFiles']});
+    if(result.canceled||model.locked||model.sleeping)return;
+    const folder=grantLocal(result.filePaths[0],'folder');
+    selected.set(provider,{cli,folder});
+    return {file:cli.file,cwd:folder.root};
+  }finally{picking=false;}
+}
+async function startAgent(data){
+  const {provider,hours,name,auto=false}=data;
+  if(!Object.hasOwn(titles,provider)||model.workers[provider]||model.sleeping||model.locked||!model.settings.target||
+    ![1,24,168].includes(hours)||typeof auto!=='boolean')throw Error('请核对连接和接单设置。');
+  const host=model.settings.target;
+  let label=titles[provider],agent;
+  if(provider==='workbuddy'){
+    try{agent=workBuddy({token:data.token});}catch(e){throw Error(diagnostic(e));}
+  }else{
+    const choice=selected.get(provider);
+    if(!choice)throw Error('请先选择本机命令和可信项目。');
+    const {cli,folder}=choice;
+    checkRoot(folder);
+    label+='\n'+cli.file+'\n'+folder.root;
+    agent=acpAgent({cli,cwd:folder.root,verify:()=>checkRoot(folder)});
+  }
+  picking=true;
+  try{
+    const {response}=await dialog.showMessageBox(win,{type:'question',message:'允许这台主机派发任务？',
+      detail:host+' · '+hours+' 小时\n'+label+'\n\n'+
+        (provider==='workbuddy'?'使用此账号的本地助理，可能与其他对话共享上下文。无法指定电脑，也无法撤回已投递的消息。':
+          '将新建独立 CLI 会话。所选项目是工作目录，程序自身权限、配置和工具仍然生效。')+
+        '\n任务可能修改文件、访问网络并消耗模型额度。'+(auto?'本次开启期间将自动接收任务。':'每条任务都需在本机确认。'),
+      buttons:['取消',auto?'开启自动接单':'开启逐条确认'],defaultId:0,cancelId:0});
+    if(response!==1||host!==model.settings.target||model.sleeping||model.locked){agent.stop();return;}
+    model.startAgent({provider,name,hours,label,agent,auto});
+  }finally{picking=false;}
+}
 async function manage(data){
   if(data?.op==='leave'){closeFleet();return;}
   if(model.sleeping||model.locked||!model.settings.target)throw Error('请先解锁电脑并配置服务器。');
@@ -22,6 +79,13 @@ async function manage(data){
     closeFleet();
     fleet=fleetConnection(host);
     connectedHost=key;
+  }
+  if(data?.op==='inboxConfig'){
+    const {entry}=await fleet.request({op:'inboxConfig',channel:data.channel});
+    if(key!==connectedHost||model.locked||model.sleeping)throw Error('请刷新通道列表。');
+    const server=data.place==='host'?entry:agentSshEntry(host,data.channel,true);
+    clipboard.writeText(JSON.stringify({mcpServers:{['devices_inbox_'+data.channel.slice(0,8)]:server}},null,2));
+    return {copied:true};
   }
   if(data?.op==='agentConfig'){
     const {entry}=await fleet.request({op:'agentConfig',id:data.id});
@@ -61,7 +125,7 @@ function update(){
   if(!win||win.isDestroyed()||quitting)return;
   const s=model.state();
   win.webContents.send('state',s);
-  const any=s.desktop.phase!=='idle'||s.browser.phase!=='idle';
+  const any=s.workers.some(w=>w.phase!=='error')||s.desktop.phase!=='idle'||s.browser.phase!=='idle';
   const title=s.review?'等待确认':any?'连接已开启':'未共享';
   tray.setToolTip('Codex Devices · '+title);
   if(mac)tray.setTitle(s.review?' !':any?' ●':'');
@@ -106,8 +170,10 @@ async function handle(op,data){
   if(!mac&&op==='engine'&&data==='ego')throw Error('当前 ego(lite) 适配器仅支持 macOS。');
   if(op==='answer')model.answer(data.id,data.yes===true,data.always===true);
   else if(op==='stopAll')model.stopAll();
+  else if(op==='stopAgent')model.stopAgent(data);
   else if(op==='stop'&&['desktop','browser'].includes(data))model.stop(data);
   else if(picking||model.pending)throw Error('请先完成当前选择或确认。');
+  else if(op==='startAgent')await startAgent(data);
   else if(op==='pick'&&['app','blender','folder','config'].includes(data))await pick(data);
   else if(op==='settings')model.configure(data);
   else if(op==='engine'||op==='profile')model.selectBrowser(op,data);
@@ -122,7 +188,8 @@ async function handle(op,data){
     if(model.jobs[data])return model.state();
     if(!model.settings.target)throw Error('请先导入连接配置或填写 SSH 地址。');
     void model.start(data).catch(e=>{model[data]={phase:'idle',message:e.message};update();});
-  }else if(op==='copy'&&model.browser.code)clipboard.writeText(model.browser.code);
+  }else if(op==='copyPrompt'&&!model.locked&&!model.sleeping)clipboard.writeText(inboxPrompt);
+  else if(op==='copy'&&model.browser.code)clipboard.writeText(model.browser.code);
   else if(op==='extension') {
     const dir=app.isPackaged?path.join(process.resourcesPath,'extension'):path.resolve(root,'../extension');
     if(await shell.openPath(dir))throw Error('打开扩展目录失败，请从项目中选择 extension 文件夹。');
@@ -171,6 +238,11 @@ function start() {
     if(e.sender!==win.webContents || e.senderFrame!==win.webContents.mainFrame || e.senderFrame.url!==ui)return;
     try{
       if(op==='fleet')return {fleet:await manage(data)};
+      if(op==='inboxPrompt')return {prompt:inboxPrompt};
+      if(op==='prepareAgent'){
+        if(picking||model.pending)throw Error('请先完成当前选择或确认。');
+        return {selection:await prepareAgent(data)};
+      }
       return {state:await handle(op,data)};
     }
     catch(error) {

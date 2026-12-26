@@ -36,6 +36,12 @@ In the GUI, remembered choices and persistent approvals are distinct. 始终允�
 - **Chrome**. Load the unpacked [extension](extension) from the browser's extension manager. Choose 浏览器 (Browser) and Chrome in the client. Share a single tab, up to 20 exact website origins or all ordinary websites in that profile. Follow the pairing prompt. Keep the approval window open. The first pairing code is single-use and expires after five minutes. Internal pages, incognito tabs and system dialogs are out of scope.
 - **ego(lite) on macOS**. Complete the browser's own setup first. Select the browser, detect profiles and choose a dedicated Profile. Each manually started share creates a dedicated task space. The Profile can carry website sign-ins. Existing personal tabs are not shared. In 网页权限 (Web permissions), optionally allow particular client-side HTTP ports on 127.0.0.1. For example, port 8080 allows all paths at `http://127.0.0.1:8080`. This does not launch a web service or create a separate tunnel to it. Clear the port list to revoke. The optional automatic interaction policy covers all eligible pages in that space. Only recognized sensitive actions retain an extra prompt.
 
+## Agent collaboration in 1.2
+
+Update the Windows host and desktop clients and reconnect MCP. In **Agent 协作 → 添加接单端**, start a TRAE CLI or DeepSeek Harness ACP session in a local project, or connect a WorkBuddy local assistant with a suitable OAuth access token. A separate MCP inbox also works with desktop conversations in compatible clients. The recipient must actively poll the inbox. It cannot wake a sleeping conversation. An ACP conversation starts separately from any open desktop chat.
+
+The host operator can use `agents_list`, `agent_send`, `agent_status` and `agent_cancel`. A receiver only has `agent_receive`, `agent_check` and `agent_reply`. Existing scoped and read-only device profiles do not acquire message access. Local agent privileges and model charges still apply. See [setup and message examples](docs/collaboration.md).
+
 ## Platform 1.1
 
 Dispatch workflows and distribute still frames across selected Blender workers in **设备与任务 → 批量派发**. Open **Agent 接入** to grant a trusted MCP stdio client read-only or operating access to selected live sessions. Copy the SSH configuration for the current workstation or the host-local configuration for an agent running on the Windows host. Refresh the host, reconnect all shares, reload the extension and reconnect MCP on upgrade. [Configuration, permissions, workflow examples and limits](docs/platform.md).

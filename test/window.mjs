@@ -161,9 +161,31 @@ try{
     view.setSize(800,730);
     ipcMain.removeHandler('devices');
     let agents=[];
+    const channels=['trae','dsh','workbuddy'].map((provider,i)=>({
+      id:'channel-'+i,provider,name:['TRAE 项目检查','DSH 模型实验','WorkBuddy 报告'][i],
+      hours:1,mode:i===2?'mcp':'acp',online:i!==2,expires:Date.now()+3600000
+    }));
+    const messages=[];
     ipcMain.handle('devices',async (_event,op,data)=>{
+      if(op==='prepareAgent')return {selection:{file:'/usr/local/bin/dsh',cwd:'/project/demo'}};
+      if(op==='inboxPrompt')return {prompt:'调用 agent_receive，使用 agent_check 检查状态，agent_reply 回复。'};
+      if(op==='copyPrompt')return {};
       if(op!=='fleet')throw Error('Unexpected IPC');
       switch(data.op){
+        case 'channels':return {fleet:{channels,messages}};
+        case 'createInbox':{
+          const c={...data,id:'customer',mode:'mcp',online:false,expires:Date.now()+3600000};
+          channels.push(c);return {fleet:c};
+        }
+        case 'inboxConfig':return {fleet:{copied:true}};
+        case 'removeChannel':channels.splice(channels.findIndex(c=>c.id===data.channel),1);return {fleet:{removed:true}};
+        case 'sendMessage':{
+          const m={...data,id:'task-'+messages.length,phase:data.replyTo?'queued':'done',created:Date.now(),updated:Date.now(),result:'<input id="injection">回复'};
+          messages.unshift(m);
+          return {fleet:{id:m.id}};
+        }
+        case 'cancelMessage':messages.find(m=>m.id===data.id).phase='cancelled';return {fleet:{ok:true}};
+        case 'message':return {fleet:messages.find(m=>m.id===data.id)};
         case 'result':return {fleet:{result:{result:{path:'<button id="unsafe">untouched</button>'}}}};
         case 'agents':return {fleet:{agents}};
         case 'createAgent':{
@@ -250,6 +272,63 @@ try{
   assert.ok(await page.evaluate(()=>['agentManager','agentSessions'].every(id=>$(id).scrollWidth<=$(id).clientWidth)));
   await page.click('#closeAgents');
   console.log('Workflow preview, frame allocation, batch selector and agent profile dialogs passed.');
+  await page.click('#chatTab');
+  await page.locator('#channelCount').filter({hasText:'3 个'}).waitFor();
+  await page.click('#addChannel');
+  assert.equal(await page.inputValue('#channelMode'),'acp');
+  assert.ok(await page.isDisabled('#channelApply'));
+  await page.click('[data-service=dsh]');
+  await page.click('#pickWorkspace');
+  await page.locator('#workspaceChoice').filter({hasText:'demo'}).waitFor();
+  assert.ok(!await page.isDisabled('#channelApply'));
+  await page.check('#autoAccept');
+  await capture(page,'new-acp');
+  await page.click('[data-service=workbuddy]');
+  assert.equal(await page.inputValue('#channelMode'),'mcp');
+  await page.selectOption('#channelMode','openapi');
+  assert.equal(await page.isChecked('#autoAccept'),false);
+  await page.fill('#buddyToken','fake-input');
+  await page.click('[data-service=trae]');
+  assert.equal(await page.inputValue('#buddyToken'),'');
+  await page.selectOption('#channelMode','mcp');
+  await page.fill('#channelName','TraeWork 设计');
+  await page.click('#channelApply');
+  await page.locator('#takePrompt').filter({hasText:'agent_receive'}).waitFor();
+  await page.click('#copyInbox');
+  await page.locator('#mailNotice').filter({hasText:'本机 SSH'}).waitFor();
+  await page.click('#copyHostInbox');
+  await page.locator('#mailNotice').filter({hasText:'主机直连'}).waitFor();
+  await page.click('#copyPrompt');
+  await page.locator('#mailNotice').filter({hasText:'已复制收件提示词'}).waitFor();
+  await capture(page,'mailbox');
+  await page.click('#mailClose');
+  await page.locator('#channelCount').filter({hasText:'4 个'}).waitFor();
+  assert.ok(await page.evaluate(()=>['channelList','collaboration'].every(id=>$(id).scrollWidth<=$(id).clientWidth)));
+  await page.locator('#channelList li').first().getByText('发任务').click();
+  await page.fill('#messageText','查看项目测试入口');
+  await page.click('#sendMessage');
+  await page.locator('#messageList li').first().getByText('查看').click();
+  await page.locator('#readerAnswer').filter({hasText:'回复'}).waitFor();
+  assert.equal(await page.locator('#injection').count(),0);
+  await page.click('#readerNext');
+  await page.locator('#deliveryHint').filter({hasText:'接续'}).waitFor();
+  await page.fill('#messageText','只读检查');
+  await page.click('#sendMessage');
+  await page.locator('#messageList li').first().getByText('待领取').waitFor();
+  await page.locator('#messageList li').first().getByText('查看').click();
+  await page.click('#readerCancel');
+  await page.click('#channelYes');
+  await page.locator('#messageList li').first().getByText('已取消').waitFor();
+  await page.locator('#channelList li').last().getByText('移除').click();
+  await page.click('#channelYes');
+  await page.locator('#channelCount').filter({hasText:'3 个'}).waitFor();
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(800,730));
+  await page.evaluate(()=>document.querySelector('main').scrollTop=0);
+  await page.waitForTimeout(250);
+  await capture(page,'collaboration');
+  await page.click('#localTab');
+  assert.equal(await page.locator('#channelList li').count(),0);
+  console.log('Agent setup, MCP inbox, task submission, follow-up, cancellation and channel removal passed.');
 }finally{
   await app?.close();
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});

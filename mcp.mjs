@@ -1,3 +1,5 @@
+import {conversation} from './channels.mjs';
+import {senderTools,receiverTools,chatTool} from './channel-tools.mjs';
 import {submitJob,overview,dispatchJobs,batchRequest} from './platform.mjs';
 import {agentPolicy,mcpEntry} from './agents.mjs';
 import {jobId} from './desktop/render-schema.mjs';
@@ -85,8 +87,8 @@ tool('device_batch','Render a packed Blender scene as a series of still PNGs or 
     workers:{type:'array',minItems:1,maxItems:8,uniqueItems:true,items:str}},['op']);
 const readOps={device_files:['list','read'],device_browser:['tabs','snapshot','find','wait'],device_app:['inspect']};
 const safeTools=new Set(['devices_list','devices_overview','device_snapshot']);
-export function catalog(readOnly){
-  if(!readOnly)return tools;
+export function catalog(readOnly,scoped=false){
+  if(!readOnly)return scoped?tools:[...tools,...senderTools];
   return tools.filter(t=>safeTools.has(t.name)||readOps[t.name]).map(t=>{
     const item=structuredClone(t);
     if(readOps[t.name]){
@@ -144,10 +146,11 @@ async function render(peers,args,owner){
   return {device,...(op==='list'?result:{job:result.id,result})};
 }
 
-export async function invoke(name, args={}, dir=registry,readOnly=false,owner) {
+export async function invoke(name, args={}, dir=registry,readOnly=false,owner,signal=lifetime.signal) {
   const policy=owner===undefined?null:await agentPolicy(dir,owner);
   readOnly=readOnly||policy?.mode==='read';
   if(readOnly&&!safeTools.has(name)&&(!Object.hasOwn(readOps,name)||!readOps[name].includes(args.op)))throw Error('Read-only MCP session');
+  if(!policy&&!readOnly&&senderTools.some(t=>t.name===name))return chatTool(dir,name,args,{signal});
   const tool=tools.find(t=>t.name===name);
   if (!tool || Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)) ||
       tool.inputSchema.required.some(k=>k==='jobs'?!Array.isArray(args[k]):typeof args[k]!=='string')) throw new Error('Invalid device tool or parameters');
@@ -184,6 +187,11 @@ export async function invoke(name, args={}, dir=registry,readOnly=false,owner) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const flags=process.argv.slice(2);
+  const inbox=flags[0]==='--inbox'?flags[1]:undefined;
+  if(flags.includes('--inbox')){
+    if(!jobId(inbox)||flags.length!==2)throw Error('Expected only --inbox ID');
+    flags.length=0;
+  }
   const index=flags.indexOf('--agent');
   let owner;
   if(index>=0){
@@ -200,18 +208,24 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   }
   const dir=process.env.CODEX_DEVICES_DIR||registry;
   const limited=async()=>owner===undefined?readOnly:(await agentPolicy(dir,owner)).mode==='read'||readOnly;
-  const server=new Server({name:'codex_devices',version:'1.1.0'},{capabilities:{tools:{},resources:{}}});
-  server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:catalog(await limited())}));
+  const server=new Server({name:'codex_devices',version:'1.2.0'},{capabilities:{tools:{},resources:{}}});
+  server.setRequestHandler(ListToolsRequestSchema,async()=>{
+    if(!inbox)return {tools:catalog(await limited(),!!owner)};
+    await conversation(dir,{op:'verify'},{inbox,signal:lifetime.signal});
+    return {tools:receiverTools};
+  });
   const uri='devices://sessions/online';
-  server.setRequestHandler(ListResourcesRequestSchema,async()=>{await limited();return {resources:[
+  server.setRequestHandler(ListResourcesRequestSchema,async()=>{if(inbox)return {resources:[]};await limited();return {resources:[
     {uri,name:'Online device sessions',mimeType:'application/json',description:'Current session IDs, grants and queue lengths'}]};});
   server.setRequestHandler(ReadResourceRequestSchema,async({params})=>{
-    if(params.uri!==uri)throw Error('Unknown resource');
+    if(inbox||params.uri!==uri)throw Error('Unknown resource');
     return {contents:[{uri,mimeType:'application/json',text:JSON.stringify(await invoke('devices_list',{},dir,true,owner))}]};
   });
-  server.setRequestHandler(CallToolRequestSchema,async({params})=>{
+  server.setRequestHandler(CallToolRequestSchema,async({params},extra)=>{
     try {
-      const data=await invoke(params.name,params.arguments,dir,readOnly,owner);
+      const signal=AbortSignal.any([lifetime.signal,extra.signal]);
+      const data=inbox?await chatTool(dir,params.name,params.arguments,{inbox,signal}):
+        await invoke(params.name,params.arguments,dir,readOnly,owner,signal);
       return {content:[{type:'text',text:JSON.stringify(data)}]};
     } catch (error) { return {isError:true,content:[{type:'text',text:error.message}]}; }
   });

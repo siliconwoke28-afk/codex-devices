@@ -184,3 +184,38 @@ dd{margin:3px 0 0;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:plain
 #savedAgents p{margin-top:10px}
 #agentManager #agentSessions{max-height:31vh}
 #agentManager button:focus-visible{outline-offset:1px}
+
+#collaboration .toolbar,.workerPicker,.providerChoice,.channelFields,.channelActions{display:flex;align-items:center;gap:8px}
+#collaboration .bar small{color:var(--muted)}
+#collaboration li small{overflow-wrap:anywhere;unicode-bidi:plaintext}
+#collaboration li .channelActions{flex:none}
+#collaboration li button{padding-inline:10px}
+#collaboration .newChannel{padding:18px 0}
+#collaboration .newChannel small{margin-top:3px}
+#collaboration .online{color:var(--accent)}
+#collaboration .offline,#readerCancel,#channelYes,#channelError,#messageError{color:var(--red)}
+#collaboration .progressDot{color:var(--muted);font-size:12px;background:var(--bg);border-radius:6px;padding:5px 9px}
+#collaboration .progressDot[data-phase=done]{color:var(--accent);background:var(--tint)}
+#collaboration .progressDot[data-phase=failed]{color:var(--red);background:#fff2ed}
+.providerChoice{margin-top:18px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:12px}
+.providerChoice button{flex:1;background:none;border-color:transparent;color:var(--muted)}
+.providerChoice [aria-pressed=true]{color:var(--dark);background:var(--paper);border-color:var(--line);box-shadow:0 1px 2px #142f2d0d}
+.channelFields{gap:14px}
+.channelFields label:first-child{flex:1;min-width:0}
+.channelFields label:last-child{min-width:110px}
+.workerPicker{margin:14px 0 8px}
+#autoRow{display:flex;align-items:center;gap:6px;font-weight:500}
+#autoRow input{margin:0;width:auto}
+#workspaceChoice,#takePrompt,#readerAnswer,#readerPrompt{user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}
+#readerAnswer,#readerPrompt,#takePrompt{padding:12px 14px;border-radius:9px;background:var(--bg);font:inherit;max-height:30vh;overflow:auto;margin:8px 0}
+#messageText{margin-top:6px;font:inherit;resize:vertical;display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:12px;color:var(--ink)}
+#messageText:focus-visible{outline:3px solid #40a78b;outline-offset:3px}
+#mailSetup h3,#messageReader h3{font-size:14px;margin:16px 0 0}
+#mailNotice{min-height:1.5em;color:var(--accent)}
+#channelEditor,#messageReader,#messageComposer,#mailSetup{width:min(520px,94vw)}
+#channelEditor .intro{position:sticky;z-index:1;top:-25px;background:var(--paper);padding:8px 0;margin:-8px 0}
+@media(max-height:665px){#channelEditor{padding:16px 20px;max-height:96vh}#channelEditor .intro{top:-16px}#channelEditor label,#channelEditor .providerChoice,#channelEditor .workerPicker{margin-top:9px}#channelEditor .actions{padding-top:10px}#channelEditor input,#channelEditor select{margin-top:2px;padding:6px}#channelEditor p{margin-top:4px;font-size:12px}}
+#channelEditor .actions,#messageComposer .actions{justify-content:space-between}
+#channelEditor .actions p,#messageComposer .actions p{flex:1;margin:0;min-width:0}
+#messageReader .actions{justify-content:flex-end}
+@media(max-width:680px){nav{gap:16px}nav button{gap:5px}#collaboration li{gap:7px}#collaboration li button{padding-inline:7px}#collaboration .channelActions{gap:5px}}

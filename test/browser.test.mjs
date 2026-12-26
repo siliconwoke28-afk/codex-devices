@@ -9,7 +9,7 @@ import net from 'node:net';
 import { startRelay } from '../relay.mjs';
 import { invoke } from '../mcp.mjs';
 
-test('Chromium extension and relay: snapshot, decisions, stale element and navigation', {timeout:100000}, async()=>{
+test('Chromium extension and relay: snapshot, decisions, stale element and navigation', {timeout:150000}, async()=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'device-web-'));
   let ctx,relay;
   const site=http.createServer((req,res)=>{
@@ -28,13 +28,15 @@ test('Chromium extension and relay: snapshot, decisions, stale element and navig
   const listen=(s,port)=>new Promise((resolve,reject)=>{s.once('error',reject);s.listen(port,'127.0.0.1',resolve);});
   try {
     await listen(site,0);
-    relay=await startRelay({dir,slot:14,timeout:13000});
+    relay=await startRelay({dir,slot:14,timeout:19000});
     await listen(forward,27861);
     const extension=path.resolve(import.meta.dirname,'../extension');
     ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,args:[
       '--disable-extensions-except='+extension,'--load-extension='+extension
     ]});
-    ctx.setDefaultTimeout(7000);
+    // Match the multi-tab test's UI budget on cold, resource-constrained runners.
+    // Keep the approval deadline and the production extension unchanged.
+    ctx.setDefaultTimeout(15000);
     const worker=ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     const tab=ctx.pages()[0] || await ctx.newPage();
     const url='http://127.0.0.1:'+site.address().port+'/';
@@ -68,7 +70,10 @@ test('Chromium extension and relay: snapshot, decisions, stale element and navig
     await assert.rejects(call('click',{ref:button.ref}),/declined/);
     const second=await snapshot();
     const changed=assert.rejects(call('click',{ref:second.elements[1].ref}),/declined/);
-    await panel.locator('#allow').waitFor();
+    await Promise.race([
+      panel.locator('#allow').waitFor(),
+      changed.then(()=>assert.fail('Click was declined before approval could be reviewed'))
+    ]);
     await tab.locator('button').evaluate(el=>el.textContent='Changed');
     await panel.locator('#allow').click();
     await changed;

@@ -1,4 +1,6 @@
-# Codex Devices 1.1
+# Codex Devices 1.2
+
+需要让 Codex 给 TRAE、WorkBuddy 或 DSH 发任务并收回结果，请用 [Agent 协作](collaboration.md)。本页的「Agent 接入」用于授权其他 Agent 调用设备工具。
 
 ## 让其他 AI Agent 使用已授权的电脑
 

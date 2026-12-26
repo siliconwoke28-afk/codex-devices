@@ -16,7 +16,7 @@ const metadata=JSON.parse(fs.readFileSync(path.join(here,'package.json')));
 delete metadata.devDependencies;
 fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({...metadata,main:'gui/main.mjs'}));
 for(const [folder,files] of [
-  ['gui',['index.html','window.js','fleet.mjs','fleet.js','management.js','style.css','preload.cjs','main.mjs','model.mjs','link.mjs','ego.mjs','ego-runner.mjs','icon.png','menuTemplate.png']],
+  ['gui',['index.html','window.js','fleet.mjs','fleet.js','management.js','collaboration.js','agent-worker.mjs','workbuddy.mjs','acp.mjs','style.css','preload.cjs','main.mjs','model.mjs','link.mjs','ego.mjs','ego-runner.mjs','icon.png','menuTemplate.png']],
   ['desktop',['frames.mjs','render.mjs','render-schema.mjs','apps.mjs','files.mjs','schema.mjs','session.mjs','tunnel.mjs','mac.js','windows.ps1']]
 ])for(const file of files)fs.copyFileSync(path.join(here,'..',folder,file),path.join(dir,folder,file));
 const [result]=await packager({

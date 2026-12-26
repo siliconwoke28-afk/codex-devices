@@ -1,3 +1,4 @@
+import {conversation,channelOps} from './channels.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {validateAction} from './actions.mjs';
 import {agentPolicy,agents,createAgent,revokeAgent,mcpEntry} from './agents.mjs';
@@ -266,6 +267,7 @@ export async function batchRequest(peers,args,signal,owner){
 // own authenticated SSH process, never through a paired browser or device key.
 export async function panelRequest(dir,args,signal){
   const {op,device,job}=args;
+  if(channelOps.includes(op))return conversation(dir,args,{signal});
   if(op==='agents')return {agents:await agents(dir)};
   if(op==='revokeAgent')return revokeAgent(dir,args.id);
   if(op==='agentConfig'){

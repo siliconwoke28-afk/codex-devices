@@ -1,3 +1,4 @@
+import {serveAgent,diagnostic} from './agent-worker.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,7 @@ const mac=process.platform==='darwin';
 export class Devices {
   locals=[];
   jobs={};
+  workers={};
   sleeping=false;
   locked=false;
   retry={};
@@ -58,7 +60,7 @@ export class Devices {
     if(config) this.settings.target=config.target;
   }
   state() {
-    return {suspended:!!(this.locked||this.sleeping),settings:{...this.settings},pinned:!!this.config,desktop:this.desktop,render:this.render,browser:this.browser,scope:this.scope,
+    return {workers:Object.values(this.workers).map(job=>job.state),suspended:!!(this.locked||this.sleeping),settings:{...this.settings},pinned:!!this.config,desktop:this.desktop,render:this.render,browser:this.browser,scope:this.scope,
       saved:this.link?.saved(this.host()),
       engine:this.engine,profileId:this.profileId,profiles:this.profiles,detecting:!!this.detection,egoAccess:this.egoAccess,
       items:this.locals.map(l=>({...l.grant,path:l.root,always:!!l.always})),review:this.pending?.review};
@@ -127,7 +129,7 @@ export class Devices {
       background:data.background===true,keepLocked:!changed&&data.keepLocked===true,reconnect:!changed&&data.reconnect===true};
     if(save)this.save();
   }
-  ongoing(){return !!(this.jobs.desktop||this.jobs.browser||this.retry.desktop||this.retry.browser);}
+  ongoing(){return !!(Object.keys(this.workers).length||this.jobs.desktop||this.jobs.browser||this.retry.desktop||this.retry.browser);}
   clearTrust(){
     this.egoAccess={ports:[],always:false};
     for(const item of this.locals)item.always=false;
@@ -179,13 +181,13 @@ export class Devices {
     this.save();
   }
   approve({path,action,control,remaining,routine},signal,type='desktop') {
-    if(signal.aborted||!this.jobs[type]||this.sleeping)return Promise.resolve(false);
+    if(signal.aborted||(!this.jobs[type]&&!this.workers[type])||this.sleeping)return Promise.resolve(false);
     const item=type==='desktop'&&this.locals.find(l=>l.root===path&&canTrust(l));
     if(item?.always)return Promise.resolve(true);
     if(type==='browser'&&this.engine==='ego'&&routine===true&&this.egoAccess.always)return Promise.resolve(true);
     if(this.pending||this.locked)return Promise.resolve(false);
     const {op,path:relative,to,text,encoding,revision}=action;
-    const ttl=Math.min(30000,remaining-(action.kind==='app'?11000:3000));
+    const ttl=Math.min(action.kind==='agent'?120000:30000,remaining-(action.kind==='app'?11000:3000));
     if(!(ttl>0))return Promise.resolve(false);
     const review={id:randomUUID(),path,op,relative,to,text,encoding,replace:!!revision,control,until:Date.now()+ttl,
       persist:item?item.grant.kind:undefined};
@@ -232,7 +234,41 @@ export class Devices {
     if(this.pending?.type===type)this.answer(this.pending.review.id,false);
     this.update();
   }
-  stopAll(reason){this.detection?.abort();this.stop('desktop',reason);this.stop('browser',reason);}
+  stopAgent(provider){
+    if(!Object.hasOwn(this.workers,provider))return;
+    const job=this.workers[provider];
+    delete this.workers[provider];
+    job.abort();
+    if(this.pending?.type===provider)this.answer(this.pending.review.id,false);
+    this.update();
+  }
+  stopAgents(){for(const id of Object.keys(this.workers))this.stopAgent(id);}
+  startAgent({provider,name,hours,agent,label,auto=false},serve=serveAgent){
+    if(!['trae','workbuddy','dsh'].includes(provider)||this.workers[provider]||this.sleeping||this.locked||
+      !this.settings.target||![1,24,168].includes(hours)||!validName(name))throw Error('请核对接单端、设备名称和有效期。');
+    const job=this.workers[provider]=new AbortController();
+    const notify=state=>{
+      if(this.workers[provider]!==job)return;
+      job.state={provider,name,label,auto,...state};this.update();
+    };
+    notify({phase:'connecting',note:'正在检查接单程序并连接主机…'});
+    const approve=async({tool,text,continuing},signal)=>{
+      if(job.signal.aborted||signal.aborted||this.locked||this.sleeping)return false;
+      if(auto&&!tool)return true;
+      return this.approve({path:label,remaining:123000,action:{kind:'agent',op:tool?'agentTool':continuing?'agentNext':'agentTask',text}},signal,provider);
+    };
+    void serve({host:this.host(),provider,name,hours,agent,approve,signal:job.signal,notify}).catch(e=>{
+      if(!job.signal.aborted)notify({phase:'error',note:diagnostic(e)});
+    }).finally(()=>{
+      if(this.workers[provider]===job){
+        job.abort();
+        if(this.pending?.type===provider)this.answer(this.pending.review.id,false);
+        if(job.state.phase!=='error')this.stopAgent(provider);
+        else this.update();
+      }
+    });
+  }
+  stopAll(reason){this.stopAgents();this.detection?.abort();this.stop('desktop',reason);this.stop('browser',reason);}
   // Resume only an explicitly started native share. Never replay a command or an approval.
   schedule(type,attempt,reason){
     this.stop(type,'',true);
@@ -262,12 +298,14 @@ export class Devices {
     }
     if(event==='lock-screen'){
       this.locked=true;
+      this.stopAgents();
       if(this.pending)this.answer(this.pending.review.id,false);
       if(!this.settings.keepLocked)this.stopAll('电脑已锁屏，共享已停止。');
       return;
     }
     if(event==='suspend'){
       this.sleeping=true;
+      this.stopAgents();
       this.detection?.abort();
       for(const type of ['desktop','browser']){
         if(this.settings.reconnect&&(this[type].phase==='active'||this.retry[type]||this.jobs[type]?.recovering)&&

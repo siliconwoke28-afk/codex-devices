@@ -24,6 +24,12 @@ Each unscoped stdio client running as the relay owner can access the same shared
 
 Read access includes authorized file contents, browser pages and app inspection. Write access can operate all grants on the selected sessions subject to local consent. Revoking a profile prevents new calls. Cancel previously accepted jobs separately. Never grant untrusted software access to the host account or its registry. Updated Blender workers may retain one temporary scene between adjacent frames of a batch for up to two minutes of idle time. The input digest is checked before reuse. A crash may leave temporary files.
 
+## Agent collaboration
+
+The full host account can inspect all channels, messages and replies. Tasks are stored as local plaintext in collaboration/inbox.db under the registry. Removal deletes channel records. Expired channels are purged on subsequent access. This does not remove backups or data held by model providers. Protect the SSH identity and inbox configuration. Each --inbox process can only claim, check or reply in its own channel. Inbox access can outlive the GUI. Remove the channel to revoke it.
+
+Use trusted agents, installations and project directories. A working directory is not a sandbox. An agent may run its own tools under existing privileges, contact external services and incur costs. ACP approval requests are handled individually. Automatic task acceptance lasts only during the current foreground connection. Lock or suspend ends it. The WorkBuddy credential is held in memory on the client and used only with its local-assistant API. That API targets the account, so avoid sharing it with concurrent conversations. Cancellation cannot undo external execution or recall a message that has already been delivered.
+
 ## Packaging
 
 Never publish generated client packages. They contain connection metadata and a public host key. The repository should contain no user choices, browser links, host keys or server addresses. Run the repository checks before pushing. Review third-party notices when distributing packaged applications.

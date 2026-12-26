@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id);
 const api=window.devices;
 $('ego').hidden=!api.supportsEgo;
 const art={
+  chat:'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 1-2z M7 9h10m-10 4h6',
   desktop:'M3 4h18v13H3z M8 21h8m-4-4v4',
   globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20',
   gear:'M9 3h6l.6 2.7 2 .9L20 6l2 5-2.1 1.5-.4 2.1 1 2.6-4.2 3-2.1-1.5h-4.4l-2.1 1.5-4.2-3 1-2.6-.4-2.1L2 11l2-5 2.4.6 2-.9z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -19,7 +20,7 @@ function icon(name){
   path.setAttribute('d',art[name]);svg.append(path);holder.append(svg);return holder;
 }
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(icon(el.dataset.icon)));
-let state,web=false,reviewId,fleetOpen=false;
+let state,web=false,reviewId,fleetOpen=false,chatOpen=false;
 const labels={idle:'未共享',connecting:'正在连接',pairing:'等待配对',active:'共享中',retrying:'等待重连'};
 const accessScope=kind=>kind==='blender'?'始终允许这台服务器发送工程、调用 Blender 渲染并取回 PNG。工程可能访问本机其他文件，只接收可信工程。':kind==='app'?'始终允许对此应用启动、聚焦、读取界面、点击、填写和关闭，包括可能触发的命令。':
   '始终允许此文件夹及其子目录的写入、替换、移动、暂存和恢复，包括隐藏文件。';
@@ -31,7 +32,7 @@ function policy(item){
   text('policyScope',accessScope(item.kind));
   $('policy').showModal();
 }
-const verbs={setNamed:'按名称填写唯一控件',pressNamed:'按名称按下唯一控件',receive:'从其他设备接收新文件',begin:'调用 Blender 渲染单帧并返回 PNG',save:'接收新的渲染结果',open:'打开网址',navigate:'跳转网页',click:'点击网页控件',fill:'填写网页',launch:'启动应用',focus:'切到前台',inspect:'读取窗口文字和控件',set:'填写控件',press:'点击控件',close:'关闭应用',
+const verbs={agentTask:'把此任务发给本机 Agent',agentNext:'继续上次 Agent 对话',agentTool:'Agent 本次工具操作',setNamed:'按名称填写唯一控件',pressNamed:'按名称按下唯一控件',receive:'从其他设备接收新文件',begin:'调用 Blender 渲染单帧并返回 PNG',save:'接收新的渲染结果',open:'打开网址',navigate:'跳转网页',click:'点击网页控件',fill:'填写网页',launch:'启动应用',focus:'切到前台',inspect:'读取窗口文字和控件',set:'填写控件',press:'点击控件',close:'关闭应用',
   mkdir:'创建目录',write:'写入文件',move:'移动项目',trash:'移入暂存区',copy:'复制文件',restore:'恢复项目'};
 const el=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const text=(id,value)=>{$(id).textContent=value;};
@@ -105,6 +106,7 @@ function consent(review) {
   }
   if(review.id===reviewId)return;
   reviewId=review.id;
+  window.chatDismiss?.();
   for(const id of ['batchComposer','agentManager','jobComposer','jobResult'])if($(id).open)$(id).close();
   if($('checkFleet').open)$('checkFleet').close();
   if($('policy').open)$('policy').close();
@@ -116,7 +118,7 @@ function consent(review) {
   const box=$('details');box.replaceChildren();
   for(const [label,value] of [['授权目标',review.path],['相对路径',review.relative],['目标路径',review.to],
     ['控件',review.control&&review.control.role+' · '+review.control.label],
-    [['begin','save','receive'].includes(review.op)?'任务信息':review.encoding==='base64'?'文件内容（Base64）':'写入内容',review.text]]){
+    [['begin','save','receive','agentTask','agentNext','agentTool'].includes(review.op)?'任务信息':review.encoding==='base64'?'文件内容（Base64）':'写入内容',review.text]]){
     if(value===undefined)continue;
     const safe=String(value).replace(/[\u202a-\u202e\u2066-\u2069]/g,'�');
     box.append(el('dt',label),el('dd',safe||'（空内容）'));
@@ -127,24 +129,30 @@ function consent(review) {
 }
 function render(s) {
   const changed=fleetOpen&&state&&(state.settings.target!==s.settings.target||state.suspended!==s.suspended);
+  const resetChat=chatOpen&&state&&(state.settings.target!==s.settings.target||state.suspended!==s.suspended);
   state=s;
+  if(resetChat)window.chatReset?.();
+  window.chatState?.(s);
   if(changed){leaveFleet();if(!s.suspended)void refreshPanel();}
   const d=s.desktop,b=s.browser,locked=d.phase!=='idle',busy=b.phase!=='idle',n=s.items.length;
   const settings=s.settings;
   text('device',settings.name+' · '+(settings.target||'待配置服务器'));
-  $('local').hidden=fleetOpen||web;$('web').hidden=fleetOpen||!web;
+  $('local').hidden=chatOpen||fleetOpen||web;$('web').hidden=chatOpen||fleetOpen||!web;
+  $('collaboration').hidden=!chatOpen;
+  $('chatTab').setAttribute('aria-pressed',String(chatOpen));
+  $('chatTab').querySelector('b').className=s.workers?.some(w=>w.phase!=='error')?'live':'';
   $('fleet').hidden=!fleetOpen;
-  document.querySelector('footer').hidden=fleetOpen;
+  document.querySelector('footer').hidden=fleetOpen||chatOpen;
   $('fleetTab').setAttribute('aria-pressed',String(fleetOpen));
   for(const [id,selected,active,status,item] of [['localTab',!web,locked,'status',d],['webTab',web,busy,'webStatus',b]]){
-    $(id).setAttribute('aria-pressed',selected&&!fleetOpen?'true':'false');
+    $(id).setAttribute('aria-pressed',selected&&!fleetOpen&&!chatOpen?'true':'false');
     $(id).querySelector('b').className=active?'live':'';
     text(status,labels[item.phase]);$(status).dataset.phase=item.phase;
   }
   const error=web?b.message:d.phase!=='active'?d.message:'';
   $('notice').hidden=!error;text('notice',error);
   $('remember').checked=settings.remember;
-  $('remember').disabled=locked||busy;
+  $('remember').disabled=locked||busy||!!s.workers?.length;
   $('addFolder').disabled=$('addApp').disabled=locked||n>=16;
   list('folders','folder','添加后默认只读，点击「只读」可切换为读写。',locked);
   list('apps','app','选择应用后，可改为始终允许。',locked);
@@ -212,7 +220,7 @@ function render(s) {
   tick();consent(s.review);
 }
 function settings(){
-  const locked=state.desktop.phase!=='idle'||state.browser.phase!=='idle';
+  const locked=state.desktop.phase!=='idle'||state.browser.phase!=='idle'||!!state.workers?.length;
   for(const k of ['name','target','desktopSlot','browserSlot']){
     $(k).value=state.settings[k];$(k).disabled=locked||(k==='target'&&state.pinned);
   }
@@ -220,7 +228,7 @@ function settings(){
     $(k).checked=state.settings[k];$(k).disabled=locked;
   }
   $('save').disabled=$('import').disabled=locked;
-  text('profile',locked?'停止两种共享后可编辑设置。':state.pinned?'已使用专属配置验证服务器身份。':'填写已验证的 SSH 目标，或导入可信的 desktop.json。');
+  text('profile',locked?'停止共享和接单后可编辑设置。':state.pinned?'已使用专属配置验证服务器身份。':'填写已验证的 SSH 目标，或导入可信的 desktop.json。');
   text('issue','');$('prefs').showModal();
 }
 for(const id of ['desktopSlot','browserSlot'])for(let i=1;i<=16;i++)$(id).add(new Option(i,i));
