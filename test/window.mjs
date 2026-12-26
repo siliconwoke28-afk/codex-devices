@@ -77,9 +77,9 @@ try{
   await capture(page,'populated');
   await page.evaluate(()=>{
     fleetOpen=true;render(state);
-    displayFleet({devices:[
-      {id:'pc3-source',name:'Studio Mac',type:'desktop',grants:[{id:'a',label:'Projects',kind:'folder',write:true}],taskQueue:{pending:0},fileProtocol:1,renderProtocol:1},
-      {id:'pc4-worker',name:'Studio PC',type:'desktop',grants:[{id:'b',label:'Output',kind:'folder',write:true},{kind:'blender',label:'Blender'}],taskQueue:{pending:0},renderQueue:{pending:1},fileProtocol:1}
+    displayFleet({management:1,devices:[
+      {id:'pc3-source',batchProtocol:1,agentProtocol:1,name:'Studio Mac',type:'desktop',grants:[{id:'a',label:'Projects',kind:'folder',write:true}],taskQueue:{pending:0},fileProtocol:1,renderProtocol:1},
+      {id:'pc4-worker',batchProtocol:1,agentProtocol:1,name:'Studio PC',type:'desktop',grants:[{id:'b',label:'Output',kind:'folder',write:true},{kind:'blender',label:'Blender'}],taskQueue:{pending:0},renderQueue:{pending:1},fileProtocol:1}
     ],jobs:[{id:'demo-001',device:'pc4-worker',name:'Studio PC',phase:'rendering',progress:53,type:'render',created:Date.now()}]});
   });
   assert.equal(await page.locator('#devices li').count(),2);
@@ -155,6 +155,101 @@ try{
   await page.click('#blenders button.plain');
   await page.waitForFunction(()=>document.querySelector('#share').disabled);
   console.log('Window, picker results, access mode, restart without sharing and removal passed.');
+
+  await app.evaluate(({ipcMain,BrowserWindow})=>{
+    const view=BrowserWindow.getAllWindows()[0];
+    view.setSize(800,730);
+    ipcMain.removeHandler('devices');
+    let agents=[];
+    ipcMain.handle('devices',async (_event,op,data)=>{
+      if(op!=='fleet')throw Error('Unexpected IPC');
+      switch(data.op){
+        case 'result':return {fleet:{result:{result:{path:'<button id="unsafe">untouched</button>'}}}};
+        case 'agents':return {fleet:{agents}};
+        case 'createAgent':{
+          const agent={...data,id:'demo-agent',expires:Date.now()+3600000};
+          agents=[agent];return {fleet:agent};
+        }
+        case 'agentConfig':return {fleet:{copied:true}};
+        case 'revokeAgent':agents=[];return {fleet:{revoked:true}};
+        case 'leave':return {};
+        default:return {error:'Fixture has no active connection'};
+      }
+    });
+  });
+  await page.evaluate(()=>{
+    fleetOpen=true;render(state);
+    const shared={type:'desktop',agentProtocol:1,batchProtocol:1,renderProtocol:1,fileProtocol:1,taskQueue:{pending:0,capacity:8}};
+    displayFleet({management:1,devices:[
+      {...shared,id:'pc3-src',name:'Studio Mac',grants:[{kind:'folder',id:'a',label:'Projects',write:true}]},
+      ...[4,5].map((n,i)=>({...shared,id:'pc'+n+'-worker',name:'Render '+n,grants:[{kind:'blender',label:'Blender',id:'b'},
+        {kind:'app',id:'app',label:'Editor'}],renderQueue:{pending:i,capacity:8}}))
+    ],jobs:[{id:'example-id',batch:'f90181c6-batch',batchSize:2,kind:'render',type:'render',name:'Render 4',
+      device:'pc4-worker',phase:'rendering',progress:58,frame:1,created:Date.now()}]});
+  });
+  await page.evaluate(()=>{
+    snapshot.jobs.push({id:'list-123',type:'workflow',kind:'task',device:'pc3-src',name:'Studio Mac',phase:'done',created:Date.now()});
+    displayFleet(snapshot);
+  });
+  await page.getByRole('button',{name:'详情',exact:true}).click();
+  await page.locator('#resultData').filter({hasText:'untouched'}).waitFor();
+  assert.equal(await page.locator('#unsafe').count(),0);
+  await page.click('#closeResult');
+  await page.waitForFunction(()=>!waiting);
+  await page.selectOption('#jobFilter','batch:f90181c6-batch');
+  await page.locator('#batchCount').filter({hasText:'1 未确认'}).waitFor();
+  await page.click('#cancelBatch');
+  assert.equal(await page.evaluate(()=>planned.op),'cancelBatch');
+  await page.click('#fleetNo');
+  await page.click('#newBatch');
+  const checks=page.locator('#batchTargets input[type=checkbox]');
+  await checks.nth(0).check();
+  assert.ok(await page.isDisabled('#reviewBatch'));
+  await checks.nth(1).check();
+  await page.selectOption('#batchTargets>div:nth-child(2) select','1');
+  await page.click('#reviewBatch');
+  assert.deepEqual(await page.evaluate(()=>planned.jobs.map(j=>j.steps[0].op)),['list','launch']);
+  await page.click('#fleetNo');
+  await page.selectOption('#batchType','frames');
+  await page.fill('#frameScene','camera.blend');
+  await checks.nth(0).check();
+  await checks.nth(1).check();
+  await page.fill('#frameLast','16');
+  assert.ok(await page.isDisabled('#reviewBatch'));
+  await page.fill('#frameLast','8');
+  await page.locator('#batchSummary').filter({hasText:'8 帧'}).waitFor();
+  await capture(page,'frames');
+  await page.click('#reviewBatch');
+  assert.deepEqual(await page.evaluate(()=>planned.workers),['pc4-worker','pc5-worker']);
+  await page.click('#fleetNo');
+  await page.click('#dismissBatch');
+  await page.click('#openAgents');
+  await page.locator('#agentList li').waitFor({state:'attached'});
+  await page.click('#savedAgentTab');
+  await page.locator('#agentList li').waitFor();
+  await page.click('#newAgentTab');
+  await page.fill('#agentName','Studio');
+  assert.equal(await page.inputValue('#agentMode'),'read');
+  assert.ok(await page.isDisabled('#createAgent'));
+  await page.locator('#agentSessions input').first().check();
+  await capture(page,'agents-new');
+  await page.click('#createAgent');
+  await page.locator('#agentList').filter({hasText:'Studio · 只读'}).waitFor();
+  await capture(page,'agents');
+  await page.getByRole('button',{name:'复制本机 SSH'}).click();
+  await page.locator('#agentNotice').filter({hasText:'已复制本机 SSH'}).waitFor();
+  await page.getByRole('button',{name:'复制主机直连'}).click();
+  await page.locator('#agentNotice').filter({hasText:'已复制主机直连'}).waitFor();
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(600,580));
+  await page.waitForTimeout(250);
+  assert.ok(await page.evaluate(()=>['agentManager','agentSessions'].every(id=>$(id).scrollWidth<=$(id).clientWidth)));
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  await page.getByRole('button',{name:'确认撤销'}).click();
+  await page.locator('#agentList').filter({hasText:'暂无有效配置'}).waitFor();
+  await page.click('#newAgentTab');
+  assert.ok(await page.evaluate(()=>['agentManager','agentSessions'].every(id=>$(id).scrollWidth<=$(id).clientWidth)));
+  await page.click('#closeAgents');
+  console.log('Workflow preview, frame allocation, batch selector and agent profile dialogs passed.');
 }finally{
   await app?.close();
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});

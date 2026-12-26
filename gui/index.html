@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="window.js"></script>
 <script defer src="fleet.js"></script>
+<script type="module" src="management.js"></script>
 </head>
 <body>
 <header>
@@ -77,19 +78,73 @@
     </div>
   </section>
   <section id="fleet" hidden>
-    <div class="intro"><h1>设备与任务</h1><button id="refreshFleet">刷新</button></div>
+    <div class="intro"><h1>设备与任务</h1><div class="toolbar"><button id="openAgents" disabled>Agent 接入</button><button id="refreshFleet">刷新</button></div></div>
     <p id="fleetStatus" role="status">连接后可查看同一主机上的共享设备。</p>
     <div class="group">
       <div class="bar"><h2>在线设备</h2><span id="fleetCount"></span></div>
       <ul id="devices"></ul>
     </div>
     <div class="group">
-      <div class="bar"><h2>任务队列</h2><button class="primary" id="newJob" disabled>新建任务</button></div>
+      <div class="bar"><h2>任务队列</h2><div class="toolbar"><button id="newBatch" disabled>批量派发</button><button class="primary" id="newJob" disabled>新建任务</button></div></div>
+      <div id="dispatchNotice" role="status" hidden><span id="noticeText"></span><button class="plain" id="dismissNotice" aria-label="收起提交结果">收起</button></div>
+      <div class="filters" id="queueTools" hidden>
+        <select id="jobFilter" aria-label="筛选任务"></select>
+        <small id="batchCount"></small>
+        <button id="cancelBatch" hidden>取消批次</button>
+      </div>
       <ul id="jobs"></ul>
     </div>
     <p>列表按共享会话显示。同一台电脑的浏览器和本机授权分别占一个编号。断开会话将中断该会话上的任务。</p>
   </section>
 </main>
+<dialog id="batchComposer" aria-labelledby="batchTitle">
+  <form id="batchForm">
+    <h2 id="batchTitle">批量派发</h2>
+    <label>任务类型<select id="batchType"><option value="dispatch">多设备操作</option><option value="frames">Blender 连续帧</option></select></label>
+    <div id="series" hidden>
+      <label>来源设备和读写目录<select id="frameSource"></select></label>
+      <div class="slots">
+        <label>工程相对路径<input id="frameScene" maxlength="1024" placeholder="product.blend" autocomplete="off"></label>
+        <label>输出文件名模板<input id="framePattern" maxlength="1024" value="render-####.png" autocomplete="off"></label>
+        <label>开始帧<input id="frameFirst" type="number" min="1" max="1048574" value="1"></label>
+        <label>结束帧<input id="frameLast" type="number" min="1" max="1048574" value="4"></label>
+      </div>
+    </div>
+    <p id="batchHelp"></p>
+    <div id="batchTargets" class="selection"></div>
+    <div class="dialogFoot">
+      <p id="batchSummary" role="status"></p>
+      <div class="actions"><button type="button" id="dismissBatch">返回</button><button id="reviewBatch" class="primary">核对派发</button></div>
+    </div>
+  </form>
+</dialog>
+<dialog id="agentManager" aria-labelledby="agentTitle">
+  <div class="intro"><h2 id="agentTitle">Agent 接入</h2><button id="closeAgents">完成</button></div>
+  <div class="agentTabs" role="group" aria-label="管理 Agent">
+    <button id="newAgentTab" aria-pressed="true">创建配置</button>
+    <button id="savedAgentTab" aria-pressed="false">有效配置</button>
+  </div>
+  <p id="agentNotice" role="status"></p>
+  <form id="agentForm">
+    <p>只勾选要共享给这位 Agent 的会话。重新开启共享后需创建新配置。</p>
+    <div class="agentFields">
+      <label>Agent 名称<input id="agentName" required maxlength="32" autocomplete="off" placeholder="设计助手"></label>
+      <label>权限<select id="agentMode"><option value="read">只读</option><option value="operate">可操作</option></select></label>
+      <label>有效期<select id="agentHours"><option value="1">1 小时</option><option value="24">24 小时</option><option value="168">7 天</option></select></label>
+    </div>
+    <p id="agentScope"></p>
+    <div id="agentSessions" class="selection"></div>
+    <div class="actions"><small id="agentCount"></small><button id="createAgent" class="primary" disabled>创建配置</button></div>
+  </form>
+  <div id="savedAgents" hidden>
+    <div class="group">
+      <div class="bar"><small>按 Agent 所在位置复制 MCP 配置</small><button id="reloadAgents">刷新</button></div>
+      <ul id="agentList"></ul>
+    </div>
+    <p>本机 SSH 供当前电脑的 Agent 使用，主机直连供服务器上的 Agent 使用。复制后粘贴到支持 MCP 标准输入输出的 Agent 设置中。</p>
+    <p>其他持有主机同一系统账户权限的软件仍能直接访问主机。只接入你信任的 Agent。</p>
+  </div>
+</dialog>
 <dialog id="jobComposer">
   <form id="jobForm">
     <h2>新建任务</h2>
@@ -102,6 +157,11 @@
     <p id="jobHelp"></p><p id="jobIssue" role="alert"></p>
     <div class="actions"><button type="button" id="dismissJob">取消</button><button class="primary" id="submitJob">提交任务</button></div>
   </form>
+</dialog>
+<dialog id="jobResult" aria-labelledby="resultTitle">
+  <div class="intro"><h2 id="resultTitle">任务结果</h2><button id="closeResult">完成</button></div>
+  <p id="resultCaption"></p>
+  <pre id="resultData" role="status"></pre>
 </dialog>
 <dialog id="checkFleet"><h2 id="fleetQuestion"></h2><p id="fleetDetails"></p>
   <div class="actions"><button id="fleetNo">返回</button><button id="fleetYes">确认</button></div>
@@ -124,7 +184,7 @@
   </form>
 </dialog>
 <dialog id="prefs" aria-labelledby="prefsTitle">
-  <h2 id="prefsTitle">连接设置 · 1.0.0</h2>
+  <h2 id="prefsTitle">连接设置 · 1.1.0</h2>
   <p>桌面和浏览器各占用一个设备编号。多台电脑同时连接时，请选择不同编号。</p>
   <form id="form">
     <label>设备名称<input id="name" required maxlength="32" autocomplete="off"></label>

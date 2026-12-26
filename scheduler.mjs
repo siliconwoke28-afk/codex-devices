@@ -18,8 +18,8 @@ const safeErrors=new Set(['DECLINED','OUTPUT_EXISTS','CHECKSUM_MISMATCH','SCENE_
   'RENDER_BUSY','RENDER_INVALID','BLENDER_FAILED','TRANSFER_FAILED','SESSION_ENDED','SOURCE_OFFLINE','RENDER_TIMEOUT']);
 const hash=()=>createHash('sha256');
 const validSize=n=>Number.isSafeInteger(n)&&n>0&&n<=maxFile;
-const publicJob=({id,task,phase,progress,error,created,updated,worker,sha256})=>
-  ({id,worker,...task,phase,progress,error,created,updated,sha256});
+const publicJob=({id,task,phase,progress,error,created,updated,worker,sha256,batch,batchSize,reused})=>
+  ({id,worker,...task,phase,progress,error,created,updated,sha256,batch,batchSize,reused});
 
 // The worker relay owns the queue. It lives beyond an individual MCP call or chat.
 export function scheduler({device,dispatch,find,interval=1600}){
@@ -46,16 +46,29 @@ export function scheduler({device,dispatch,find,interval=1600}){
       update(item,'transferring');
       let offset=0,version,size;
       const input=hash();
-      do{
+      const group=item.sceneInfo;
+      const reuse=group&&device.frameProtocol===1&&item.batch;
+      const begin=async()=>{
+        update(item,'awaiting_renderer');
+        opened=true;
+        return local('begin',{frame:task.frame,path:task.scene,size,client:source.device.name,...(reuse?{batch:item.batch}:{})});
+      };
+      if(reuse&&group.sha256){
+        const info=await remote('sceneInfo',{path:task.scene,outputs:[task.output]});
+        check(info.version===group.version&&info.size===group.size,'SCENE_CHANGED');
+        size=info.size;
+        const accepted=await begin();
+        item.reused=accepted.reused===true;
+      }
+      while(!item.reused&&(!offset||offset<size)){
         signal.throwIfAborted();
         const part=await remote('source',{path:task.scene,offset,...(offset?{version}:{output:task.output})});
         if(!offset){
           size=part.size;
           version=part.version;
           check(validSize(size)&&typeof version==='string'&&/^[0-9a-f]{64}$/.test(version),'TRANSFER_FAILED');
-          update(item,'awaiting_renderer');
-          opened=true;
-          await local('begin',{frame:task.frame,path:task.scene,size,client:source.device.name});
+          if(group)check(version===group.version&&size===group.size,'SCENE_CHANGED');
+          if(!opened)await begin();
         }
         check(part.version===version&&part.size===size,'SCENE_CHANGED');
         const bytes=decode(part.data,size-offset);
@@ -64,15 +77,20 @@ export function scheduler({device,dispatch,find,interval=1600}){
         offset+=bytes.length;
         check(ack.next===offset,'TRANSFER_FAILED');
         update(item,'transferring',Math.floor(100*offset/size));
-      }while(offset<size);
-      await local('run',{sha256:input.digest('hex')});
+      }
+      const sha256=item.reused?group.sha256:input.digest('hex');
+      if(group){
+        check(!group.sha256||group.sha256===sha256,'SCENE_CHANGED');
+        group.sha256=sha256;
+      }
+      await local('run',{sha256});
       update(item,'rendering');
       let result;
       while(true){
         await delay(interval,undefined,{signal});
         result=await local('status');
         if(result.phase==='ready')break;
-        check(result.phase==='rendering',result.error==='RENDER_TIMEOUT'?'RENDER_TIMEOUT':'BLENDER_FAILED');
+        check(result.phase==='rendering',['RENDER_TIMEOUT','CHECKSUM_MISMATCH'].includes(result.error)?result.error:'BLENDER_FAILED');
         if(Number.isFinite(result.progress))update(item,'rendering',Math.max(0,Math.min(99,result.progress)));
         if(Date.now()-item.checked>Math.max(100,interval*10)){
           check(await source.online(),'SOURCE_OFFLINE');
@@ -103,8 +121,9 @@ export function scheduler({device,dispatch,find,interval=1600}){
       item.sha256=result.sha256;
     }finally{
       const cleanup=AbortSignal.timeout(30000);
+      const retain=item.sha256&&item.sceneInfo&&device.frameProtocol===1&&waiting[0]?.batch===item.batch;
       await Promise.allSettled([
-        opened&&local('dispose',{},cleanup),
+        opened&&local('dispose',retain?{retain:true}:{},cleanup),
         saving&&remote('discard',{},cleanup)
       ]);
     }
@@ -128,16 +147,30 @@ export function scheduler({device,dispatch,find,interval=1600}){
       void drain();
     }
   }
-  function request({op,task,id}){
+  function available(task){
+    check(task&&task.source!==device.id,'Use a different machine for rendering');
+    check(!jobs.some(j=>!terminal.has(j.phase)&&j.task.source===task.source&&j.task.folder===task.folder&&
+      j.task.output===task.output),'Output already queued');
+  }
+  function request({op,task,tasks,id,owner,batch,batchSize,sceneInfo}){
     check(!closed&&capable(device));
-    if(op==='list')return {jobs:jobs.map(publicJob),...summary()};
+    if(op==='list')return {jobs:jobs.filter(j=>!owner||j.owner===owner).map(publicJob),...summary()};
+    if(op==='frames'){
+      check(jobId(batch)&&Array.isArray(tasks)&&tasks.length>0&&tasks.length+summary().pending<=8,'Renderer queue is full');
+      check(new Set(tasks.map(t=>t.output)).size===tasks.length,'Repeated output');
+      tasks.forEach(available);
+      if(sceneInfo){
+        check(validSize(sceneInfo.size)&&typeof sceneInfo.version==='string'&&/^[0-9a-f]{64}$/.test(sceneInfo.version));
+        sceneInfo={size:sceneInfo.size,version:sceneInfo.version};
+      }
+      // Preflight and enqueue in one event loop turn, with no per-frame registry scan.
+      return {jobs:tasks.map(t=>request({op:'submit',task:t,owner,batch,batchSize,sceneInfo}))};
+    }
     if(op==='submit'){
-      check(task&&task.source!==device.id,'Use a different machine for rendering');
       check(summary().pending<8,'Renderer queue is full');
-      check(!jobs.some(j=>!terminal.has(j.phase)&&j.task.source===task.source&&j.task.folder===task.folder&&
-        j.task.output===task.output),'Output already queued');
+      available(task);
       const now=Date.now();
-      const item={task,id:randomUUID(),worker:device.id,created:now,checked:now,updated:now,
+      const item={task,owner,batch,batchSize,sceneInfo,id:randomUUID(),worker:device.id,created:now,checked:now,updated:now,
         phase:'queued',progress:0,abort:new AbortController()};
       if(jobs.length>=64)jobs.splice(jobs.findIndex(j=>terminal.has(j.phase)),1);
       jobs.push(item);
@@ -145,7 +178,7 @@ export function scheduler({device,dispatch,find,interval=1600}){
       void drain();
       return publicJob(item);
     }
-    const found=jobs.find(j=>jobId(id)&&j.id===id);
+    const found=jobs.find(j=>jobId(id)&&j.id===id&&(!owner||j.owner===owner));
     check(found,'Unknown render job in this session');
     if(op==='cancel'&&!terminal.has(found.phase)){
       check(found.phase!=='publishing','Output is being committed. Check its status before retrying.');

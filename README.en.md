@@ -36,9 +36,9 @@ In the GUI, remembered choices and persistent approvals are distinct. 始终允�
 - **Chrome**. Load the unpacked [extension](extension) from the browser's extension manager. Choose 浏览器 (Browser) and Chrome in the client. Share a single tab, up to 20 exact website origins or all ordinary websites in that profile. Follow the pairing prompt. Keep the approval window open. The first pairing code is single-use and expires after five minutes. Internal pages, incognito tabs and system dialogs are out of scope.
 - **ego(lite) on macOS**. Complete the browser's own setup first. Select the browser, detect profiles and choose a dedicated Profile. Each manually started share creates a dedicated task space. The Profile can carry website sign-ins. Existing personal tabs are not shared. In 网页权限 (Web permissions), optionally allow particular client-side HTTP ports on 127.0.0.1. For example, port 8080 allows all paths at `http://127.0.0.1:8080`. This does not launch a web service or create a separate tunnel to it. Clear the port list to revoke. The optional automatic interaction policy covers all eligible pages in that space. Only recognized sensitive actions retain an extra prompt.
 
-## Platform 1.0
+## Platform 1.1
 
-Open 设备与任务 for session management, file transfer and Blender job submission. Use `node mcp.mjs --config --read-only` to generate a local stdio configuration for another MCP client. Omit the read-only flag for full access. The host account is shared across agents. [Configuration, permissions, workflow examples and limits](docs/platform.md).
+Dispatch workflows and distribute still frames across selected Blender workers in **设备与任务 → 批量派发**. Open **Agent 接入** to grant a trusted MCP stdio client read-only or operating access to selected live sessions. Copy the SSH configuration for the current workstation or the host-local configuration for an agent running on the Windows host. Refresh the host, reconnect all shares, reload the extension and reconnect MCP on upgrade. [Configuration, permissions, workflow examples and limits](docs/platform.md).
 
 ## Tools
 
@@ -46,6 +46,7 @@ Open 设备与任务 for session management, file transfer and Blender job submi
 | --- | --- |
 | devices_overview | Session inventory and recent jobs, without result contents. |
 | device_tasks | Schedule 1–12 ordered operations or inspect and cancel a job. |
+| device_batch | Split up to 64 frames across 1–8 selected workers. Check or cancel a frame or workflow batch. |
 | device_dispatch | Submit independent workflows to 2–8 distinct sessions. |
 | device_transfer | Transfer one file up to 512 MiB between shared folders without overwriting. |
 | `devices_list` | Discover sessions and grants. Use exact IDs even if display names match. |

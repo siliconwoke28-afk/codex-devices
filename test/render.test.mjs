@@ -277,6 +277,8 @@ test('workflows prevalidate all steps, stop on failure, and cancel pending appro
   await assert.rejects(task([step('mkdir','wrong'),step('read','../no')]));
   const ok=await finishJob(x,await task([step('mkdir','new'),step('write','new/name',{text:'hello'}),step('read','new/name')]));
   assert.equal(ok.result.text,'hello');
+  const detail=await panelRequest(x.dir,{op:'result',device:x.src.device,job:ok.id,kind:'task'});
+  assert.equal(detail.result.result.text,'hello');
   assert.equal(ok.completed,3);
   const failed=await finishJob(x,await task([step('mkdir','deny'),step('mkdir','never')]));
   assert.equal(failed.error,'DECLINED');
@@ -302,4 +304,129 @@ test('Blender CLI smoke test with two relays and a real Cycles frame',{skip:!pro
   assert.equal(png.readUInt32BE(20),64);
   assert.equal(digest(png),result.sha256);
   t.diagnostic('64x64 PNG returned, '+png.length+' bytes, checksum verified');
+});
+
+function frames(x,second){
+  return {op:'frames',source:x.src.device,folder:x.task.folder,scene:x.task.scene,
+    output:'clip-####.png',first:7,last:10,workers:[x.renderer.device,second.device]};
+}
+test('frame batch preflight, two concurrent workers, scoped monitoring, disconnection and write-once PNGs',async t=>{
+  const x=await setup(t);
+  const second=await x.connect(14,'Second',x.renderer.local,fakeRender);
+  const plan=frames(x,second);
+  const panel=args=>panelRequest(x.dir,args);
+  const profile=await panel({op:'createAgent',name:'Render',hours:1,mode:'operate',sessions:[x.src.device,...plan.workers]});
+  const partial=await panel({op:'createAgent',name:'Other',hours:1,mode:'operate',sessions:plan.workers});
+  const send=(args,agent=profile.id)=>invoke('device_batch',args,x.dir,false,agent);
+  await assert.rejects(send(plan,partial.id));
+  for(const bad of [{workers:[]},{workers:[second.device,second.device]},{workers:[x.src.device]},
+    {output:'../out#.png'},{first:0},{last:6},{last:23},{last:75},{output:'foo.png'},{output:'x#-#.png'},
+    {output:'#/foo.png'},{scene:'camera.py'},{source:second.device},{owner:profile.id}]){
+    await assert.rejects(send({...plan,...bad}));
+  }
+  assert.equal((await panel({op:'overview'})).jobs.length,0);
+  const {batch,jobs,accepted,unconfirmed}=await send(plan);
+  assert.equal(accepted,4);assert.equal(unconfirmed,0);
+  assert.deepEqual(jobs.map(j=>j.device),[...plan.workers,...plan.workers]);
+  assert.deepEqual(jobs.map(j=>j.frame),[7,8,9,10]);
+  assert.equal(jobs[0].output,'clip-0007.png');
+  await assert.rejects(send({op:'cancel',batch},partial.id));
+  await assert.rejects(invoke('device_render',{op:'status',device:jobs[0].device,job:jobs[0].job},x.dir,false,partial.id));
+  const results=await Promise.all(jobs.map(j=>x.wait(j,['done'])));
+  assert.deepEqual(results.map(r=>!!r.reused),[false,false,true,true]);
+  for(const r of results){
+    assert.equal(r.batch,batch);
+    assert.equal(r.sha256,digest(image));
+    assert.deepEqual(fs.readFileSync(path.join(x.base,r.output)),image);
+  }
+  const status=await send({op:'status',batch});
+  assert.equal(status.jobs.length,4);
+  assert.equal(status.incomplete,false);
+  assert.ok(status.jobs.every(j=>j.phase==='done'));
+  await assert.rejects(panel({...plan,last:7}),/OUTPUT_EXISTS/);
+  assert.equal((await panel({op:'overview'})).jobs.length,4);
+  await panel({op:'disconnect',device:second.device});
+  const lost=await send({op:'status',batch});
+  assert.equal(lost.incomplete,true);
+  assert.equal(lost.jobs.length,2);
+  assert.equal(lost.expected,4);
+});
+test('desktop batch cancel reaches queued and running frames on both workers',async t=>{
+  const launch=async (exe,dir,frame,signal)=>delay(20000,null,{signal});
+  const x=await setup(t,{launch});
+  const second=await x.connect(14,'Second',x.renderer.local,launch);
+  const {batch,jobs}=await panelRequest(x.dir,frames(x,second));
+  await Promise.all(jobs.slice(0,2).map(j=>x.wait(j,['rendering'])));
+  const result=await panelRequest(x.dir,{op:'cancelBatch',batch});
+  assert.ok(!result.incomplete);
+  assert.ok(result.jobs.every(j=>['cancelling','cancelled'].includes(j.phase)));
+  await Promise.all(jobs.map(j=>x.wait(j,['cancelled'])));
+  assert.deepEqual(fs.readdirSync(x.base),['camera.blend']);
+});
+test('real Blender PNG series over two independent worker relays',{skip:!process.env.BLENDER_BIN,timeout:300000},async t=>{
+  const x=await setup(t,{real:process.env.BLENDER_BIN});
+  const second=await x.connect(14,'Second',x.renderer.local);
+  const plan={...frames(x,second),last:9};
+  const {jobs}=await invoke('device_batch',plan,x.dir);
+  assert.deepEqual(jobs.map(j=>j.device),[...plan.workers,plan.workers[0]]);
+  const framesDone=await Promise.all(jobs.map(j=>x.wait(j,['done'])));
+  assert.equal(framesDone[2].reused,true);
+  for(const item of framesDone){
+    const png=fs.readFileSync(path.join(x.base,item.output));
+    assert.ok(png.subarray(0,8).equals(magic));
+    assert.equal(png.readUInt32BE(16),64);
+    assert.equal(png.readUInt32BE(20),64);
+    assert.equal(item.sha256,digest(png));
+    t.diagnostic('Frame '+item.frame+' verified, '+png.length+' bytes');
+  }
+});
+
+test('a source edit between frames prevents rendering another frame from the cached scene',async t=>{
+  let count=0;
+  const x=await setup(t,{launch:(...args)=>{
+    count++;
+    fakeRender(...args);
+    fs.appendFileSync(path.join(x.base,'camera.blend'),'changed');
+  }});
+  const {jobs}=await panelRequest(x.dir,{...frames(x,x.renderer),workers:[x.renderer.device],last:8});
+  await x.wait(jobs[0],['done']);
+  assert.equal((await x.wait(jobs[1],['failed'])).error,'SCENE_CHANGED');
+  assert.equal(count,1);
+  assert.deepEqual(fs.readdirSync(x.base).sort(),['camera.blend','clip-0007.png']);
+});
+
+test('worker verifies cached input against the original digest, then cleans up the private directory',async t=>{
+  const local=mockBlender(temp(t));
+  const signal=new AbortController().signal;
+  let count=0,previous;
+  const client=renderClient({signal,launch:(...args)=>{
+    count++;previous=args[1];
+    fakeRender(...args);
+    fs.writeFileSync(path.join(previous,'input.blend'),Buffer.alloc(input.length,2));
+  }});
+  t.after(()=>client.close());
+  const batch=randomUUID();
+  let job=randomUUID();
+  const send=(op,extra={})=>client.execute(local,{kind:'render',op,grant:local.grant.id,job,...extra});
+  const begin={path:'scene.blend',client:'Origin',frame:1,size:input.length,batch};
+  const phase=async()=>{
+    for(let n=0;n<300;n++){
+      const s=await send('status');
+      if(['failed','ready'].includes(s.phase))return s;
+      await delay(10);
+    }
+    assert.fail('Worker timeout');
+  };
+  await send('begin',begin);
+  for(let i=0;i<input.length;i+=chunk)await send('upload',{offset:i,data:input.subarray(i,i+chunk).toString('base64')});
+  await send('run',{sha256:digest(input)});
+  assert.equal((await phase()).phase,'ready');
+  await send('dispose',{retain:true});
+  assert.ok(!fs.existsSync(previous));
+  job=randomUUID();
+  assert.equal((await send('begin',{...begin,frame:2})).reused,true);
+  await send('run',{sha256:digest(input)});
+  assert.equal((await phase()).error,'CHECKSUM_MISMATCH');
+  assert.equal(count,1);
+  await send('dispose');
 });

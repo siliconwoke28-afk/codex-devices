@@ -22,6 +22,12 @@ function read(file,s,offset){
   }finally{fs.closeSync(fd);}
 }
 function source(local,a){
+  if(a.op==='sceneInfo'){
+    for(const output of a.outputs)check(!resolve(local,output,true).stat,'OUTPUT_EXISTS');
+    const {stat}=resolve(local,a.path);
+    check(stat.isFile()&&stat.nlink===1n&&stat.size>0n&&stat.size<=BigInt(maxFile));
+    return {size:Number(stat.size),version:version(stat)};
+  }
   if(a.output)check(!resolve(local,a.output,true).stat,'OUTPUT_EXISTS');
   const {file,stat}=resolve(local,a.path);
   check(!a.offset||a.version===version(stat),'SCENE_CHANGED');
@@ -74,7 +80,14 @@ export function launchBlender(exe,dir,frame,signal,progress){
 }
 
 export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=6*3600000}){
-  let worker;
+  let worker,cached;
+  async function clearScene(){
+    const old=cached;
+    if(!old)return;
+    cached=undefined;
+    clearTimeout(old.timer);
+    await fs.promises.rm(old.dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
+  }
   const saves=new Map();
   function discard(item){
     if(!item)return;
@@ -93,34 +106,59 @@ export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=
     item.timer=setTimeout(()=>discard(item),120000);
     item.timer.unref();
   }
-  async function dispose(item){
+  async function dispose(item,retain=false){
     if(!item)return;
     item.abort.abort();
     closeFile(item);
     await item.work;
+    // Keep only the verified input between adjacent frames of this batch.
+    // Never reuse an output directory or retain a project across shares.
+    if(retain&&item.batch&&item.phase==='ready'&&!signal.aborted){
+      await clearScene();
+      let dir;
+      try{
+        dir=fs.mkdtempSync(path.join(os.tmpdir(),'devices-scene-'));
+        fs.renameSync(path.join(item.dir,'input.blend'),path.join(dir,'input.blend'));
+        cached={dir,batch:item.batch,grant:item.grant,size:item.size,timer:setTimeout(()=>void clearScene(),120000).unref()};
+      }catch{if(dir)await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});}
+    }
     await fs.promises.rm(item.dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
     if(worker===item){worker=undefined;notify(null);}
   }
-  function begin(local,a){
+  async function begin(local,a){
     check(!worker,'RENDER_BUSY');
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'devices-blender-'));
-    const item={job:a.job,grant:a.grant,dir,size:a.size,frame:a.frame,offset:0,hash:hash(),phase:'uploading',progress:0,
+    const item={job:a.job,grant:a.grant,batch:a.batch,dir,size:a.size,frame:a.frame,offset:0,hash:hash(),phase:'uploading',progress:0,
       abort:new AbortController()};
-    try{item.fd=fs.openSync(path.join(dir,'input.blend'),'wx',0o600);}
-    catch(e){fs.rmdirSync(dir);throw e;}
+    try{
+      if(cached&&cached.batch===a.batch&&cached.grant===a.grant&&cached.size===a.size){
+        const file=path.join(cached.dir,'input.blend');
+        const stat=fs.lstatSync(file,{bigint:true});
+        check(stat.isFile()&&stat.nlink===1n&&stat.size===BigInt(a.size));
+        fs.renameSync(file,path.join(dir,'input.blend'));
+        item.reused=true;
+      }else item.fd=fs.openSync(path.join(dir,'input.blend'),'wx',0o600);
+    }catch(e){fs.rmdirSync(dir);throw e;}
+    finally{void clearScene();}
     worker=item;
     item.report=()=>notify({job:a.job,scene:path.basename(a.path),frame:a.frame,client:a.client,phase:item.phase,progress:item.progress});
     item.report();
-    return {ready:true};
+    return {ready:true,...(item.reused?{reused:true}:{})};
   }
   function start(item,local,a){
-    seal(item,a.sha256);
+    check(item.phase==='uploading');
+    if(!item.reused)seal(item,a.sha256);
     const exe=process.platform==='darwin'?path.join(local.root,'Contents','MacOS','Blender'):local.root;
     const active=AbortSignal.any([signal,item.abort.signal,AbortSignal.timeout(timeout)]);
     item.phase='rendering';
     item.report();
     item.work=(async()=>{
       try{
+        if(item.reused){
+          const input=hash();
+          for await(const bytes of fs.createReadStream(path.join(item.dir,'input.blend'),{signal:active}))input.update(bytes);
+          check(input.digest('hex')===a.sha256,'CHECKSUM_MISMATCH');
+        }
         await launch(exe,item.dir,item.frame,active,value=>{item.progress=value;item.report();});
         active.throwIfAborted();
         const file=path.join(item.dir,'image-'+String(item.frame).padStart(6,'0')+'.png');
@@ -133,7 +171,8 @@ export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=
         item.stat=stat;
         item.phase='ready';
         item.progress=100;
-      }catch{item.phase='failed';item.error=active.reason?.name==='TimeoutError'?'RENDER_TIMEOUT':'BLENDER_FAILED';}
+      }catch(e){item.phase='failed';item.error=active.reason?.name==='TimeoutError'?'RENDER_TIMEOUT':
+        e.message==='CHECKSUM_MISMATCH'?e.message:'BLENDER_FAILED';}
       item.report();
     })();
     return {started:true};
@@ -179,10 +218,10 @@ export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=
         return {saved:true};
       }finally{discard(item);}
     }
-    if(a.op==='source'||a.op==='readFile')return source(local,a);
+    if(['source','sceneInfo','readFile'].includes(a.op))return source(local,a);
     if(a.op==='save'||a.op==='receive')return save(local,a);
     if(a.op==='dispose'&&worker?.job===a.job&&worker.grant===a.grant){
-      await dispose(worker);
+      await dispose(worker,a.retain);
       return {removed:true};
     }
     checkRoot(local);
@@ -201,5 +240,6 @@ export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=
     signal.removeEventListener('abort',stop);
     for(const item of saves.values())discard(item);
     await dispose(worker);
+    await clearScene();
   }};
 }

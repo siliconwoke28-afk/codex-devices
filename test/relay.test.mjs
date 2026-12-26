@@ -97,8 +97,8 @@ test('two same-name machines, actual MCP stdio, single delivery, no cross-routin
     assert.equal((await b.post('/result',{id:msg.id,ok:true},second.key)).status,409);
   } finally {await client.close();await b.relay.close();await a.relay.close();}
 });
-test('stdio EOF releases a pending MCP request without waiting for its device timeout',{timeout:20000},async t=>{
-  const {post,relay,dir}=await setup(t,16,{timeout:30000,ttl:30000});
+test('stdio EOF releases a pending MCP request without waiting for its device timeout',{timeout:45000},async t=>{
+  const {post,relay,dir}=await setup(t,16,{timeout:30000,ttl:40000});
   const child=spawn(process.execPath,[path.join(import.meta.dirname,'../mcp.mjs')],{
     windowsHide:true,env:{...process.env,CODEX_DEVICES_DIR:dir}
   });
@@ -107,7 +107,8 @@ test('stdio EOF releases a pending MCP request without waiting for its device ti
   try {
     const {device,key}=await post('/pair',info);
     send({id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'pipe',version:'1'}}});
-    await once(child.stdout,'data',{signal:AbortSignal.timeout(10000)});
+    // Allow cold SDK startup on loaded Windows machines. The independent 3.5 s EOF deadline below still applies.
+    await once(child.stdout,'data',{signal:AbortSignal.timeout(30000)});
     send({method:'notifications/initialized'});
     send({id:2,method:'tools/call',params:{name:'device_snapshot',arguments:{device:device.id}}});
     let msg;
@@ -151,4 +152,139 @@ test('missing heartbeat expires device identity',async t=>{
     assert.deepEqual(await discover(dir),[]);
     assert.equal((await post('/poll',{},key)).status,403);
   } finally {await relay.close();}
+});
+
+test('MCP profiles scope tools, resources and jobs and recheck live revocation on both clients',async t=>{
+  const {panelRequest}=await import('../platform.mjs');
+  const a=await setup(t,15,{ttl:60000}),b=await setup(t,16,{dir:a.dir,ttl:60000});
+  t.after(()=>Promise.all([a.relay.close(),b.relay.close()]));
+  const {device}=await a.post('/pair',info),other=(await b.post('/pair',info)).device;
+  const panel=args=>panelRequest(a.dir,args);
+  const spec={op:'createAgent',name:'助手',sessions:[device.id],mode:'read',hours:1};
+  for(const bad of [{name:'\n'},{mode:'admin'},{sessions:[]},{sessions:[device.id,device.id]},
+    {sessions:[device.id.slice(0,-9)]},{hours:0},{hours:99},{sessions:['*']}]){
+    await assert.rejects(panel({...spec,...bad}));
+  }
+  const reader=await panel(spec),author=await panel({...spec,mode:'operate',hours:24});
+  assert.equal((await panel({op:'agents'})).agents.length,2);
+  const launch=async ({id})=>{
+    const {entry}=await panel({op:'agentConfig',id});
+    const client=new Client({name:'MCP peer',version:'1'});
+    await client.connect(new StdioClientTransport({...entry,env:{CODEX_DEVICES_DIR:a.dir}}));
+    t.after(()=>client.close());
+    return client;
+  };
+  const [read,write]=await Promise.all([launch(reader),launch(author)]);
+  const call=(client,name,args={})=>client.callTool({name,arguments:args});
+  const data=async(...args)=>{
+    const r=await call(...args);
+    assert.ok(!r.isError,r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  assert.ok(!(await read.listTools()).tools.some(t=>t.name==='device_batch'));
+  assert.ok((await write.listTools()).tools.some(t=>t.name==='device_batch'));
+  assert.equal((await call(read,'device_click',{device:device.id})).isError,true);
+  assert.deepEqual((await data(write,'devices_list')).devices.map(d=>d.id),[device.id]);
+  const uri='devices://sessions/online';
+  assert.equal(JSON.parse((await read.readResource({uri})).contents[0].text).devices.length,1);
+  assert.equal((await call(write,'device_snapshot',{device:other.id})).isError,true);
+  const submit={device:device.id,op:'submit',steps:[{kind:'snapshot'}]};
+  const mine=await data(write,'device_tasks',submit);
+  const theirs=await invoke('device_tasks',submit,a.dir);
+  const list=await data(write,'device_tasks',{op:'list',device:device.id});
+  assert.deepEqual(list.jobs.map(j=>j.id),[mine.job]);
+  assert.equal((await data(read,'devices_overview')).jobs.length,0);
+  assert.equal((await data(write,'devices_overview')).jobs.length,1);
+  assert.equal((await panel({op:'overview'})).jobs.length,2);
+  for(const op of ['status','cancel'])assert.equal((await call(write,'device_tasks',{op,device:device.id,job:theirs.job})).isError,true);
+  await data(write,'device_tasks',{op:'cancel',device:device.id,job:mine.job});
+  await panel({op:'revokeAgent',id:author.id});
+  assert.equal((await call(write,'devices_list')).isError,true);
+  await assert.rejects(write.listTools());
+  await assert.rejects(write.listResources());
+  await assert.rejects(write.readResource({uri}));
+  await assert.rejects(panel({op:'agentConfig',id:author.id}));
+  assert.equal((await data(read,'devices_list')).devices.length,1);
+  await a.relay.close();
+  const replacement=await setup(t,15,{dir:a.dir});
+  t.after(()=>replacement.relay.close());
+  assert.notEqual((await replacement.post('/pair',info)).device.id,device.id);
+  assert.equal((await data(read,'devices_list')).devices.length,0);
+  await fs.writeFile(path.join(a.dir,'agents',reader.id+'.json'),JSON.stringify({...reader,expires:Date.now()-1}));
+  assert.equal((await call(read,'devices_list')).isError,true);
+  assert.deepEqual((await panel({op:'agents'})).agents,[]);
+  await assert.rejects(panel({op:'revokeAgent',id:'../registry'}));
+});
+
+test('MCP workstation JSON uses pinned SSH without forwarding, secrets or unvalidated arguments',async()=>{
+  const {agentSshEntry}=await import('../gui/fleet.mjs');
+  const {mcpEntry}=await import('../agents.mjs');
+  const {spawnSync}=await import('node:child_process');
+  const id=crypto.randomUUID(),host={dir:path.join(os.tmpdir(),'Test Host'),target:'desktop',relay:'C:\\Tools\\relay.mjs'};
+  const {args}=agentSshEntry(host,id);
+  assert.ok(args.includes('-T')&&args.includes('ClearAllForwardings=yes')&&!args.includes('-L'));
+  assert.ok(args.includes('UserKnownHostsFile="'+path.join(host.dir,'host.pub').replaceAll('\\','/')+'"'));
+  assert.equal(args.at(-1),'cmd.exe /d /c node.exe "C:\\Tools\\mcp.mjs" --agent '+id);
+  assert.throws(()=>agentSshEntry(host,id+' & something'));
+  assert.throws(()=>agentSshEntry({...host,dir:'%x%'},id));
+  assert.throws(()=>agentSshEntry({...host,target:'-ProxyCommand=foo'},id));
+  const entry=mcpEntry(id,true),run=args=>spawnSync(process.execPath,[entry.args[0],'--config',...args],{encoding:'utf8',windowsHide:true});
+  assert.deepEqual(JSON.parse(run(['--agent',id,'--read-only']).stdout).mcpServers.codex_devices,entry);
+  for(const bad of [[],['bad'],[id,'--agent',id]])assert.notEqual(run(['--agent',...bad]).status,0);
+});
+
+test('real panel process, two-session dispatch, queued action behind interactive call and exported MCP client',async t=>{
+  const {fleetConnection}=await import('../gui/fleet.mjs');
+  const a=await setup(t,15,{ttl:60000}),b=await setup(t,16,{dir:a.dir,ttl:60000});
+  const A=await a.post('/pair',info),B=await b.post('/pair',info);
+  const env={CODEX_DEVICES_DIR:a.dir};
+  const panel=fleetConnection({target:'test-host'},(command,args,opts)=>{
+    assert.equal(args.at(-2),'test-host');
+    assert.ok(args.at(-1).endsWith('relay.mjs" panel'));
+    return spawn(process.execPath,[path.join(import.meta.dirname,'../relay.mjs'),'panel'],{...opts,env:{...process.env,...env}});
+  });
+  const client=new Client({name:'Example stdio agent',version:'1.0.0'});
+  t.after(async()=>{panel.close();await client.close();await Promise.all([a.relay.close(),b.relay.close()]);});
+  const request=args=>panel.request(args);
+  const {devices,management}=await request({op:'overview'});
+  assert.equal(management,1);
+  const {id}=await request({op:'createAgent',name:'Panel client',mode:'operate',sessions:devices.map(d=>d.id),hours:1});
+  const {entry}=await request({op:'agentConfig',id});
+  await client.connect(new StdioClientTransport({...entry,env}));
+  const list=await client.callTool({name:'devices_list',arguments:{}});
+  assert.equal(JSON.parse(list.content[0].text).devices.length,2);
+  const next=async (peer,session)=>{
+    for(let i=0;i<80;i++){
+      const msg=await peer.post('/poll',{},session.key);
+      if(msg.action)return msg;
+      await delay(30);
+    }
+    assert.fail('Action did not arrive');
+  };
+  const complete=(peer,session,id,text)=>peer.post('/result',{id,ok:true,result:{text}},session.key);
+  const direct=client.callTool({name:'device_snapshot',arguments:{device:A.device.id}});
+  const first=await next(a,A);
+  const {jobs,batch,accepted}=await request({op:'dispatch',jobs:devices.map(d=>({device:d.id,steps:[{kind:'snapshot'}]}))});
+  assert.equal(accepted,2);
+  assert.equal((await a.post('/poll',{},A.key)).id,first.id);
+  const parallel=await next(b,B);
+  await complete(b,B,parallel.id,'parallel');
+  await complete(a,A,first.id,'direct');
+  assert.equal(JSON.parse((await direct).content[0].text).result.text,'direct');
+  const second=await next(a,A);
+  assert.notEqual(second.id,first.id);
+  await complete(a,A,second.id,'queued');
+  for(let i=0;i<60;i++){
+    const {jobs}=await request({op:'overview'});
+    if(jobs.length===2&&jobs.every(j=>j.phase==='done'&&j.batch===batch))break;
+    await delay(20);
+  }
+  const mine=jobs.find(j=>j.device===A.device.id);
+  const detail=await request({op:'result',device:mine.device,job:mine.job,kind:'task'});
+  assert.equal(detail.result.result.text,'queued');
+  const summary=await client.callTool({name:'devices_overview',arguments:{}});
+  assert.equal(JSON.parse(summary.content[0].text).jobs.length,0);
+  await request({op:'revokeAgent',id});
+  assert.equal((await client.callTool({name:'devices_list',arguments:{}})).isError,true);
+  await assert.rejects(request({op:'agentConfig',id}),/过期/);
 });

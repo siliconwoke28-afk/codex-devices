@@ -97,7 +97,7 @@ test('browser sharing through the actual extension, local link and host relay',{
     await panel.route('http://127.0.0.1:27861/poll',route=>{
       dropped=true;
       return route.abort('connectionreset');
-    },{times:1});
+    },{times:2});
     await panel.locator('#status').filter({hasText:'正在重连'}).waitFor();
     await panel.locator('#status').filter({hasText:'共享中'}).waitFor();
     assert(dropped);

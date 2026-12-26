@@ -20,7 +20,9 @@ Use GitHub's **Security → Report a vulnerability** for private reports. Includ
 
 ## Multi-agent access
 
-Each full-access stdio client running as the relay owner has access to the same shared devices and job results. Use trusted clients only. Use --read-only to restrict a server instance to discovery, authorized reads and inspection. File reads and app inspection may expose sensitive data. SSH account access itself is outside this policy. The management panel uses a separate authenticated SSH connection. It can submit transfers and renders, cancel jobs and end sessions. Never share generated host configurations.
+Each unscoped stdio client running as the relay owner can access the same shared devices and job results. Use trusted clients only. The management panel uses a separate authenticated SSH connection. It can create and revoke scoped profiles, inspect results, cancel jobs and end sessions. The --agent option checks an unexpired local profile for each invocation. A profile limits the MCP server instance to live session IDs and its own jobs. It cannot restrict another process running as the same OS or SSH user. The profile ID and exported configuration should be kept private.
+
+Read access includes authorized file contents, browser pages and app inspection. Write access can operate all grants on the selected sessions subject to local consent. Revoking a profile prevents new calls. Cancel previously accepted jobs separately. Never grant untrusted software access to the host account or its registry. Updated Blender workers may retain one temporary scene between adjacent frames of a batch for up to two minutes of idle time. The input digest is checked before reuse. A crash may leave temporary files.
 
 ## Packaging
 

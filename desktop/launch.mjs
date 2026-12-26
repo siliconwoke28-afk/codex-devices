@@ -39,7 +39,7 @@ function choose(app) {
 }
 async function select() {
   const locals=[];
-  console.log('Codex Devices 1.0.0   •   本机授权\n只选择你信任的文件夹和软件。共享后，主机能直接读取文件夹内的文件。\n写入和软件操作需当场确认。软件自身可以访问其他文件，请留意操作内容。');
+  console.log('Codex Devices 1.1.0   •   本机授权\n只选择你信任的文件夹和软件。共享后，主机能直接读取文件夹内的文件。\n写入和软件操作需当场确认。软件自身可以访问其他文件，请留意操作内容。');
   while(!stop.signal.aborted) {
     locals.forEach((l,i)=>log((i+1)+'  '+(l.grant.kind==='blender'?'渲染':l.grant.kind==='app'?'程序':l.grant.write?'读写':'只读')+'  '+l.root));
     const mode=await ask('r 只读目录 / w 读写目录 / a 程序 / b Blender 渲染 / - 移除末项 / s 开始 / q 退出 > ');

@@ -12,19 +12,9 @@ import { pathToFileURL } from 'node:url';
 export const registry = path.join(os.homedir(), '.codex-devices');
 const token = () => randomBytes(32).toString('hex');
 const validOrigin = /^chrome-extension:\/\/[a-p]{32}$/;
-const commands = new Set(['snapshot', 'click', 'fill']);
+import {validateAction,webUrl} from './actions.mjs';
+export {validateAction,browserOps} from './actions.mjs';
 const fail = message => { throw new Error(message); };
-
-export const browserOps=['tabs','open','focus','navigate','reload','snapshot','scroll','click','fill'];
-function webUrl(value) {
-  if(typeof value!=='string'||value.length>2048||!/^https?:\/\//i.test(value))fail('Expected an HTTP or HTTPS URL');
-  const url=new URL(value);
-  if(url.username||url.password)fail('Credentials in URLs are not supported');
-  return url;
-}
-function checkScope(device,url) {
-  if(device.scope==='sites'&&!device.sites.includes(url.origin))fail('Site outside shared scope');
-}
 
 // A slow goto can fail after the browser has already committed the page.
 // The old client exposes origins only. Never assume the right path loaded.
@@ -36,46 +26,6 @@ function navigationError(action,tabs){
     '请先用 tabs 查看，再用 snapshot 核实页面。';
   return 'EGO_NAVIGATION_UNCONFIRMED · 打开请求未确认，页面可能已加载。'+detail+'不要自动重复打开。';
 }
-export function validateAction(action,device={}) {
-  if(action?.kind==='browser') {
-    if(!['all','sites'].includes(device.scope))fail('Choose multi-tab sharing on the device');
-    const {op,tab,url,dy,ref,text}=action;
-    if(!browserOps.includes(op))fail('Unknown browser operation');
-    const keys=['kind','op'];
-    if(!['tabs','open'].includes(op)){
-      if(!Number.isSafeInteger(tab)||tab<=0)fail('Expected a tab ID');
-      keys.push('tab');
-    }
-    if(['open','navigate'].includes(op)){
-      checkScope(device,webUrl(url));
-      keys.push('url');
-    }
-    if(op==='scroll'){
-      if(!Number.isInteger(dy)||!dy||Math.abs(dy)>5000)fail('Expected a nonzero scroll distance up to 5000 pixels');
-      keys.push('dy');
-    }
-    if(['click','fill'].includes(op)){
-      validateAction({kind:op,ref,...(op==='fill'?{text}:{})});
-      keys.push('ref');
-      if(op==='fill')keys.push('text');
-    }
-    if(Object.keys(action).some(k=>!keys.includes(k)))fail('Unexpected argument');
-    return;
-  }
-  if(device.scope)fail('Use device_browser with an explicit tab ID');
-  if (!action || !commands.has(action.kind)) fail('Unknown browser action');
-  const keys = ['kind'];
-  if (action.kind !== 'snapshot') {
-    keys.push('ref');
-    if (typeof action.ref !== 'string' || !/^[a-f0-9-]{36}:[0-9]{1,3}$/.test(action.ref)) fail('Invalid element reference');
-  }
-  if (action.kind === 'fill') {
-    keys.push('text');
-    if (typeof action.text !== 'string' || action.text.length > 1000) fail('Expected up to 1000 characters');
-  }
-  if (Object.keys(action).some(k => !keys.includes(k))) fail('Unexpected argument');
-}
-
 async function readBody(req,large=false) {
   const chunks = [];
   let bytes = 0;
@@ -89,14 +39,14 @@ async function readBody(req,large=false) {
 
 // One foreground SSH session owns one relay. Only the local MCP process
 // receives the control secret. The extension exchanges a separate one-use code.
-export async function startRelay({slot, desktop = false, ego = false, dir = registry, ttl = 12000, timeout = 40000, renderInterval, onEnd, onPair}) {
+export async function startRelay({slot, desktop = false, ego = false, dir = registry, ttl = desktop||ego?12000:24000, timeout = 40000, renderInterval, onEnd, onPair}) {
   if(ego&&desktop)fail('Conflicting device modes');
   if (!Number.isInteger(slot) || slot < 1 || slot > 16) fail('Choose a device slot from 1 to 16');
   const port = 27960 + slot;
   const control = token();
   let code = randomBytes(10).toString('hex');
   const pairingEnds = Date.now() + (desktop ? 30000 : 5 * 60_000);
-  let session, job, timer, stopped = false;
+  let session, job, timer, idle, stopped = false;
   const file = path.join(dir, randomUUID() + '.json');
   async function findSource(id){
     const peer=(await discover(dir)).find(p=>p.device.id===id);
@@ -111,6 +61,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
     job = null;
     clearTimeout(current.timer);
     current.resolve(result);
+    idle?.();
   }
   function perform(action,signal){
     signal.throwIfAborted();
@@ -124,6 +75,22 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
       signal.addEventListener('abort',cancel,{once:true});
       pending.timer=setTimeout(expire,timeout+5);
     });
+  }
+  // Interactive calls and workflows share one device action channel. Let a
+  // queued step wait for a direct action without ever retrying that action.
+  async function queuedAction(action,signal){
+    while(job){
+      signal.throwIfAborted();
+      await new Promise(resolve=>{
+        idle=()=>{
+          signal.removeEventListener('abort',idle);
+          idle=undefined;
+          resolve();
+        };
+        signal.addEventListener('abort',idle,{once:true});
+      });
+    }
+    return perform(action,signal);
   }
   function disconnect() {
     finish({error:'Device disconnected. Check the device before retrying.'});
@@ -175,13 +142,18 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
           const peer=session;
           if(!peer?.render||data.device!==peer.device.id)return send({error:'SESSION_ENDED'},409);
           if(req.url==='/transfer'){
-            if(!['source','save','publish','discard','readFile'].includes(data.action?.op))return send({error:'Invalid transfer'},400);
+            if(!['sceneInfo','source','save','publish','discard','readFile'].includes(data.action?.op))return send({error:'Invalid transfer'},400);
             const cancel=new AbortController();
             res.once('close',()=>cancel.abort());
             try{return send(await peer.render.dispatch(data.action,cancel.signal));}
             catch(e){return send({error:e.message},409);}
           }
           if(!peer.scheduler)return send({error:'No Blender renderer'},409);
+          if(data.op==='frames'){
+            if(!Array.isArray(data.tasks)||!data.tasks.length||data.tasks.length>8)fail('Invalid frame count');
+            const source=await findSource(data.tasks[0]?.source);
+            for(const task of data.tasks)validateTask(task,source?.device);
+          }
           if(data.op==='submit'){
             const source=await findSource(data.task?.source);
             validateTask(data.task,source?.device);
@@ -200,13 +172,14 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
       if (req.url === '/pair') {
         if (!code || session || Date.now() > pairingEnds || auth !== 'Bearer '+code) return send({error:'Invalid or expired code'},403);
         if (typeof data.name !== 'string' || !/^[\p{L}\p{N} _.-]{1,32}$/u.test(data.name) || !data.name.trim()) fail('Invalid name');
-        const device = {id:'pc'+slot+'-'+randomUUID(), name:data.name.trim()};
+        const device = {id:'pc'+slot+'-'+randomUUID(), name:data.name.trim(),agentProtocol:1,batchProtocol:1};
         if(desktop) {
           validateGrants(data.grants);
           Object.assign(device,{type:'desktop',grants:data.grants});
           if(data.renderProtocol===1)device.renderProtocol=1;
+          if(data.frameProtocol===1&&device.renderProtocol===1)device.frameProtocol=1;
           if(data.fileProtocol===1&&device.renderProtocol===1)device.fileProtocol=1;
-          if(data.clientVersion==='1.0.0')device.clientVersion=data.clientVersion;
+          if(['1.0.0','1.1.0'].includes(data.clientVersion))device.clientVersion=data.clientVersion;
         } else if(ego) {
           if(data.scope!=='all'||data.engine!=='ego')fail('Expected a dedicated ego workspace');
           Object.assign(device,{type:'browser',engine:'ego',scope:'all',sites:[]});
@@ -226,7 +199,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
           session.render=renderChannel(device.grants);
           if(capable(device))session.scheduler=scheduler({device,dispatch:session.render.dispatch,find:findSource,interval:renderInterval});
         }
-        session.tasks=taskQueue({device,find:findSource,dispatch:session.render?.dispatch,action:perform,
+        session.tasks=taskQueue({device,find:findSource,dispatch:session.render?.dispatch,action:queuedAction,
           validate:a=>desktop?validateDesktop(a,device.grants):validateAction(a,device)});
         device.taskQueue=session.tasks.summary();
         onPair?.();
@@ -234,6 +207,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
       }
       if (!session || session.origin !== origin || auth !== 'Bearer '+session.key) return send({error:'Session expired'},403);
       session.seen = Date.now();
+      if(req.url==='/heartbeat')return send({alive:true});
       if(session.render&&req.url==='/render/poll'){
         const peer=session;
         if(data.wait===true){
@@ -315,7 +289,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const result=await panelRequest(process.env.CODEX_DEVICES_DIR||registry,args,AbortSignal.timeout(16000));
         console.log(JSON.stringify({result}));
       }catch(e){
-        const message=['Device offline','Queue full','Output already queued','Invalid job','Publication in progress'].includes(e.message)?e.message:'Invalid or expired request';
+        const message=['Device offline','Queue full','Output already queued','Invalid job','Publication in progress',
+          'OUTPUT_EXISTS','Invalid agent settings','Agent access expired or revoked','Too many agents','Session unavailable or outdated',
+          'Session unavailable or full','Insufficient render capacity','Batch unavailable'].includes(e.message)?e.message:'Invalid or expired request';
         console.log(JSON.stringify({error:message}));
       }
     }

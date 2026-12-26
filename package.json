@@ -1,6 +1,6 @@
 {
   "name": "codex-devices",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Share folders, apps and browser tabs and schedule Blender renders across devices over SSH and MCP.",
   "type": "module",

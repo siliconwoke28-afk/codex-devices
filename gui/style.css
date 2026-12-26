@@ -122,3 +122,65 @@ dd{margin:3px 0 0;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:plain
 @media(max-height:650px){main{padding-block:14px}header{height:62px}.group{margin-top:12px}.bar{padding-block:8px}li{min-height:55px}footer{padding-block:12px}}
 @media(max-width:680px){main,header,nav,footer{padding-inline:20px}}
 @media(prefers-reduced-motion:reduce){*,dialog[open]{animation:none;transition:none}}
+
+.toolbar,.filters,#dispatchNotice{display:flex;gap:8px;align-items:center}
+.filters,#dispatchNotice{padding:0 18px 12px;justify-content:space-between}
+.filters select{width:min(220px,43%);margin:0;padding:5px 9px;font-size:13px}
+.filters small{flex:1}
+#dispatchNotice span{user-select:text;overflow-wrap:anywhere;font-size:13px;color:var(--accent)}
+#fleetDetails{white-space:pre-wrap;user-select:text}
+#checkFleet h2{font-size:17px}
+#batchComposer,#agentManager{width:min(608px,94vw)}
+#batchHelp,#agentScope{margin:12px 0}
+#batchComposer .slots{gap:0 12px}
+.selection{border:1px solid var(--line);border-radius:11px;max-height:36vh;overflow:auto}
+.selection>div{padding:10px 14px}
+.selection>div+div{border-top:1px solid var(--line)}
+.selection>div:has(:checked){background:var(--tint)}
+.selection label{display:flex;align-items:center;gap:12px;margin:0;cursor:pointer;overflow-wrap:anywhere}
+.selection label small{font-weight:400}
+.selection label:has(:disabled){opacity:.65;cursor:default}
+.selection>p{padding:4px 12px 12px}
+.actionLine{display:flex;gap:10px;margin-left:28px;font-size:13px}
+.actionLine select,.actionLine input{min-width:0;flex:1;background:var(--paper)}
+.dialogFoot{padding-top:5px}
+#batchComposer{padding-block:18px}
+#batchComposer label:not(.selection label){margin-top:8px}
+#batchComposer input:not([type=checkbox]),#batchComposer select{padding-block:6px}
+#batchComposer .selection>div{padding-block:7px}
+#batchComposer .selection{max-height:clamp(126px,calc(90vh - 389px),36vh)}
+#batchComposer:has(#series[hidden]) .selection{max-height:45vh}
+#batchComposer #batchHelp{margin:9px 0}
+#agentManager{padding-block:20px}
+#agentManager .selection{max-height:24vh}
+#agentManager .selection>div{padding-block:7px}
+#agentManager .group{margin-top:11px}
+#agentManager .bar{padding-block:8px}
+#agentManager #agentList li{padding-block:9px}
+.dialogFoot .actions{padding-top:10px}
+#batchSummary,#agentNotice{color:var(--accent)}
+.agentFields{display:grid;grid-template-columns:1.7fr 1fr 1fr;gap:10px}
+.agentFields label{min-width:0}
+#agentList li{display:block;overflow-wrap:anywhere}
+#agentList .toolbar{margin-top:10px;flex-wrap:wrap}
+#agentList .toolbar button:last-child{margin-left:auto;color:var(--red)}
+#agentNotice:empty{display:none}
+#agentList small,#agentNotice{user-select:text}
+#agentForm .actions{padding-top:12px}
+@media(max-height:650px){.selection{max-height:29vh}#batchComposer .slots label{margin-top:7px}}
+@media(max-width:625px){#fleet .bar{padding-inline:12px}#fleet .toolbar{gap:5px}#fleet li{gap:7px}}
+
+#jobResult{width:min(590px,94vw)}
+#resultData{user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 ui-monospace,monospace;max-height:60vh;overflow:auto;background:var(--bg);padding:12px;border-radius:8px}
+#jobResult .intro button{flex-shrink:0}
+
+.agentTabs{display:flex;gap:5px;padding:4px;background:var(--bg);border-radius:11px;margin:14px 0 10px}
+.agentTabs button{flex:1;border-color:transparent;color:var(--muted);background:transparent}
+.agentTabs button[aria-pressed=true]{background:var(--paper);color:var(--accent);border-color:var(--line)}
+#agentList li{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#agentList li>div:first-child{flex:1 1 160px}
+#agentList .toolbar{flex:1 1 285px;margin-top:0;gap:6px}
+#agentList .toolbar button{padding-inline:9px}
+#savedAgents p{margin-top:10px}
+#agentManager #agentSessions{max-height:31vh}
+#agentManager button:focus-visible{outline-offset:1px}

@@ -58,7 +58,7 @@ export class Devices {
     if(config) this.settings.target=config.target;
   }
   state() {
-    return {settings:{...this.settings},pinned:!!this.config,desktop:this.desktop,render:this.render,browser:this.browser,scope:this.scope,
+    return {suspended:!!(this.locked||this.sleeping),settings:{...this.settings},pinned:!!this.config,desktop:this.desktop,render:this.render,browser:this.browser,scope:this.scope,
       saved:this.link?.saved(this.host()),
       engine:this.engine,profileId:this.profileId,profiles:this.profiles,detecting:!!this.detection,egoAccess:this.egoAccess,
       items:this.locals.map(l=>({...l.grant,path:l.root,always:!!l.always})),review:this.pending?.review};

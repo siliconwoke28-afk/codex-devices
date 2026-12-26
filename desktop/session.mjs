@@ -87,7 +87,7 @@ export async function share({port,code,locals,name,signal,approve,log,interval=7
   const grants=locals.map(x=>x.grant);
   validateGrants(grants);
   const canRender=grants.some(g=>['blender','folder'].includes(g.kind));
-  const paired=await post(port,'/pair',{name,grants,clientVersion:'1.0.0',...(canRender?{renderProtocol:1,fileProtocol:1}:{})},code,signal);
+  const paired=await post(port,'/pair',{name,grants,clientVersion:'1.1.0',...(canRender?{renderProtocol:1,fileProtocol:1,frameProtocol:1}:{})},code,signal);
   const {key}=paired;
   const channel=new AbortController();
   signal=AbortSignal.any([signal,channel.signal]);

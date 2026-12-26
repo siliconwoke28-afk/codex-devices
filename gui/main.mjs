@@ -2,7 +2,7 @@ import {app,BrowserWindow,Menu,Tray,nativeImage,ipcMain,dialog,shell,clipboard,p
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fleetConnection} from './fleet.mjs';
+import {fleetConnection,agentSshEntry} from './fleet.mjs';
 import {Devices} from './model.mjs';
 import {browserLink} from './link.mjs';
 import {validateTarget} from '../desktop/tunnel.mjs';
@@ -22,6 +22,13 @@ async function manage(data){
     closeFleet();
     fleet=fleetConnection(host);
     connectedHost=key;
+  }
+  if(data?.op==='agentConfig'){
+    const {entry}=await fleet.request({op:'agentConfig',id:data.id});
+    if(key!==connectedHost||model.locked||model.sleeping)throw Error('请刷新设备列表。');
+    const server=data.place==='host'?entry:agentSshEntry(host,data.id);
+    clipboard.writeText(JSON.stringify({mcpServers:{codex_devices:server}},null,2));
+    return {copied:true};
   }
   return fleet.request(data);
 }
@@ -159,7 +166,7 @@ function start() {
     model.power('close');
     win.hide();
   });
-  for(const event of ['suspend','resume','lock-screen','unlock-screen'])powerMonitor.on(event,()=>{closeFleet();model.power(event);});
+  for(const event of ['suspend','resume','lock-screen','unlock-screen'])powerMonitor.on(event,()=>{closeFleet();model.power(event);update();});
   ipcMain.handle('devices',async(e,op,data)=>{
     if(e.sender!==win.webContents || e.senderFrame!==win.webContents.mainFrame || e.senderFrame.url!==ui)return;
     try{

@@ -94,7 +94,7 @@ async function page(op,action) {
 async function post(route,data,secret=key) {
   const response=await fetch(base+route,{
     method:'POST',cache:'no-store',credentials:'omit',redirect:'error',
-    signal:AbortSignal.timeout(3500),keepalive:route==='/stop',
+    signal:AbortSignal.timeout(route==='/stop'?3500:5500),keepalive:route==='/stop',
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+secret},
     body:JSON.stringify(data)
   });
@@ -161,23 +161,29 @@ async function handle(id,action,remaining) {
     if(e.message==='ACCESS_REVOKED')stop('网站权限已被收回。');
   }
 }
-async function poll(retry=false) {
+async function poll(retry=0) {
   if (closed) return;
   try {
     let data;
     try{data=await post('/poll',{});}
     catch(error){
       // Retry a dropped heartbeat only. An operation or result must never be replayed.
-      if(closed||retry||!['TimeoutError','TypeError'].includes(error.name))throw error;
+      if(closed||retry>=2||!['TimeoutError','TypeError'].includes(error.name))throw error;
       $('status').textContent='正在重连';
-      nextPoll=setTimeout(()=>poll(true),500);
+      nextPoll=setTimeout(()=>poll(retry+1),500*(retry+1));
       return;
     }
     if (closed) return;
     if(retry)$('status').textContent='共享中';
     lastSeen=performance.now();
     if (pending && pending.id!==data.id) clearReview();
-    if (data.action) await handle(data.id,data.action,data.remaining);
+    if (data.action) {
+      // Page inspection or navigation may last longer than the heartbeat
+      // interval. A heartbeat never polls for or replays another action.
+      const beat=setInterval(()=>{if(!closed)void post('/heartbeat',{}).catch(()=>{});},5000);
+      try{await handle(data.id,data.action,data.remaining);}
+      finally{clearInterval(beat);}
+    }
     if (pending) {
       const seconds=Math.ceil((deadline-performance.now())/1000);
       $('time').textContent=Math.max(0,seconds)+' 秒后失效';

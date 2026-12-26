@@ -15,9 +15,9 @@ const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 export function validateRender(a,grants){
   check(a?.kind==='render'&&jobId(a.job));
   const g=grants.find(item=>item.id===a.grant);
-  const folder=['source','save','publish','discard','readFile','receive','commitFile'].includes(a.op);
+  const folder=['sceneInfo','source','save','publish','discard','readFile','receive','commitFile'].includes(a.op);
   check(g&&g.kind===(folder?'folder':'blender'));
-  if(folder&&!['source','readFile'].includes(a.op))check(g.write);
+  if(folder&&!['sceneInfo','source','readFile'].includes(a.op))check(g.write);
   const keys=['kind','op','grant','job'];
   switch(a.op){
     case 'readFile':
@@ -38,6 +38,12 @@ export function validateRender(a,grants){
       keys.push('sha256');
       check(digest(a.sha256));
       break;
+    case 'sceneInfo':
+      keys.push('path','outputs');
+      scenePath(a.path,'.blend');
+      check(Array.isArray(a.outputs)&&a.outputs.length>=1&&a.outputs.length<=64);
+      a.outputs.forEach(p=>scenePath(p,'.png'));
+      break;
     case 'source':
       keys.push('path','offset','version','output');
       if(a.output!==undefined)scenePath(a.output,'.png');
@@ -45,7 +51,8 @@ export function validateRender(a,grants){
       check(a.offset===0?a.version===undefined:digest(a.version));
       break;
     case 'begin':
-      keys.push('path','frame','size','client');
+      keys.push('path','frame','size','client','batch');
+      if(a.batch!==undefined)check(jobId(a.batch));
       scenePath(a.path,'.blend');
       check(frameNumber(a.frame)&&validSize(a.size)&&typeof a.client==='string'&&/^[\p{L}\p{N} _.-]{1,32}$/u.test(a.client));
       break;
@@ -64,7 +71,11 @@ export function validateRender(a,grants){
       check(digest(a.sha256));
       break;
     case 'download':keys.push('offset');break;
-    case 'publish':case 'status':case 'dispose':break;
+    case 'dispose':
+      keys.push('retain');
+      check(a.retain===undefined||a.retain===true);
+      break;
+    case 'publish':case 'status':break;
     case 'discard':break;
     default:check(false);
   }

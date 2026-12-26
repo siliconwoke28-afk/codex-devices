@@ -1,4 +1,6 @@
-import {submitJob,panelRequest,validateSteps} from './platform.mjs';
+import {submitJob,overview,dispatchJobs,batchRequest} from './platform.mjs';
+import {agentPolicy,mcpEntry} from './agents.mjs';
+import {jobId} from './desktop/render-schema.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ops,validateDesktop} from './desktop/schema.mjs';
 import {discover as findDevices,request as send} from './peers.mjs';
@@ -74,23 +76,13 @@ tool('device_transfer','Copy one file (0–512 MiB) across two 1.0 sessions with
   {op:operations,device:str,job:str,source:str,from:str,path:str,to:str,output:str},['op','device']);
 tool('device_tasks','Submit 1–12 ordered actions to one authorized session. Use different device IDs to run jobs concurrently. Each step uses the corresponding device_app, device_files or device_browser arguments with kind app, files or browser instead of device. No interpolation. Use only current grants. The queue stops on first failure. Use list, status or cancel with the submitted device and job. Status returns only the final action result. Never replay mutations automatically.',
   {op:operations,device:str,job:str,steps:{type:'array',minItems:1,maxItems:12,items:stepSchema}},['op','device']);
-tool('device_dispatch','Queue one workflow on each of 2–8 different sessions in parallel. Each entry takes a device and steps as in device_tasks. All steps are validated before sending. Results are independent. Check each job with device_tasks. Never resubmit an uncertain result.',
+tool('device_dispatch','Queue one workflow on each of 2–8 different sessions in parallel. Each entry takes a device and steps as in device_tasks. All steps are validated before sending. Results are independent. Use device_batch to monitor or cancel the returned batch, or device_tasks for each job. Never resubmit an uncertain result.',
   {jobs:{type:'array',minItems:2,maxItems:8,items:{type:'object',additionalProperties:false,required:['device','steps'],
     properties:{device:str,steps:{type:'array',minItems:1,maxItems:12,items:stepSchema}}}}},['jobs']);
-async function dispatch(peers,jobs){
-  if(!Array.isArray(jobs)||jobs.length<2||jobs.length>8||new Set(jobs.map(j=>j?.device)).size!==jobs.length)
-    throw Error('Choose 2–8 distinct sessions');
-  for(const spec of jobs){
-    const device=peers.find(p=>p.device.id===spec.device)?.device;
-    if(!device?.taskQueue||device.taskQueue.pending>=device.taskQueue.capacity||
-        Object.keys(spec).some(k=>!['device','steps'].includes(k)))throw Error('Session unavailable or full');
-    validateSteps({steps:spec.steps},a=>device.type==='desktop'?validateDesktop(a,device.grants):validateAction(a,device));
-  }
-  const results=await Promise.allSettled(jobs.map(({device,steps})=>submitJob(peers,
-    {op:'submit',device,type:'workflow',task:{steps}},lifetime.signal)));
-  return {jobs:results.map((r,i)=>r.status==='fulfilled'?r.value:
-    {device:jobs[i].device,error:'SUBMISSION_UNCONFIRMED',advice:'List jobs on this device before retrying.'})};
-}
+tool('device_batch','Render a packed Blender scene as a series of still PNGs or monitor/cancel a batch from frames or device_dispatch. frames requires source and writable folder, scene, an unused relative PNG mask such as frames/image-####.png, inclusive first and last frame, and 1–8 explicitly authorized renderer session IDs in workers. Up to 8 pending frames per worker, 64 total. Source is separate. Confirm scene sharing first. For status or cancel supply only batch. Incomplete results can mean disconnected devices. Never blindly retry.',
+  {op:{type:'string',enum:['frames','status','cancel']},batch:str,source:str,folder:str,scene:str,output:str,
+    first:{type:'integer',minimum:1,maximum:1048574},last:{type:'integer',minimum:1,maximum:1048574},
+    workers:{type:'array',minItems:1,maxItems:8,uniqueItems:true,items:str}},['op']);
 const readOps={device_files:['list','read'],device_browser:['tabs','snapshot','find','wait'],device_app:['inspect']};
 const safeTools=new Set(['devices_list','devices_overview','device_snapshot']);
 export function catalog(readOnly){
@@ -129,7 +121,7 @@ async function locate(peer,args){
   throw Error('WAIT_TIMEOUT');
 }
 
-async function render(peers,args){
+async function render(peers,args,owner){
   const {op,source,folder,scene,output,frame=1,job}=args;
   const fields={workers:[],submit:['device','source','folder','scene','output','frame'],list:['device'],
     status:['device','job'],cancel:['device','job']};
@@ -141,7 +133,7 @@ async function render(peers,args){
   const peer=workers.find(p=>auto?p.device.id!==source&&p.device.renderQueue.pending<p.device.renderQueue.capacity:p.device.id===args.device);
   if(!peer)throw Error('Choose an online Blender worker on a different computer with an available queue');
   const device=peer.device.id;
-  const body={op,device};
+  const body={op,device,owner};
   if(op==='submit'){
     const task={source,folder,scene,output,frame};
     validateTask(task,peers.find(p=>p.device.id===source)?.device);
@@ -152,25 +144,29 @@ async function render(peers,args){
   return {device,...(op==='list'?result:{job:result.id,result})};
 }
 
-export async function invoke(name, args={}, dir=registry,readOnly=false) {
+export async function invoke(name, args={}, dir=registry,readOnly=false,owner) {
+  const policy=owner===undefined?null:await agentPolicy(dir,owner);
+  readOnly=readOnly||policy?.mode==='read';
   if(readOnly&&!safeTools.has(name)&&(!Object.hasOwn(readOps,name)||!readOps[name].includes(args.op)))throw Error('Read-only MCP session');
   const tool=tools.find(t=>t.name===name);
   if (!tool || Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)) ||
       tool.inputSchema.required.some(k=>k==='jobs'?!Array.isArray(args[k]):typeof args[k]!=='string')) throw new Error('Invalid device tool or parameters');
-  if(name==='devices_overview')return panelRequest(dir,{op:'overview'},lifetime.signal);
-  const peers=await discover(dir);
-  if(name==='device_dispatch')return dispatch(peers,args.jobs);
+  const available=await discover(dir);
+  const peers=policy?available.filter(p=>p.device.agentProtocol===1&&policy.sessions.includes(p.device.id)):available;
+  if(name==='devices_overview')return overview(peers,lifetime.signal,owner);
+  if(name==='device_dispatch')return dispatchJobs(peers,args.jobs,lifetime.signal,owner);
+  if(name==='device_batch')return batchRequest(peers,args,lifetime.signal,owner);
   if(name==='device_transfer'||name==='device_tasks'){
     const {device,op,job,...task}=args;
     if(op==='submit'){
       if(job!==undefined)throw Error('Do not specify a job ID for submit');
-      return submitJob(peers,{device,op,type:name==='device_transfer'?'copy':'workflow',task},lifetime.signal);
+      return submitJob(peers,{device,op,type:name==='device_transfer'?'copy':'workflow',task},lifetime.signal,{owner});
     }
     if(Object.keys(task).length)throw Error('Unexpected task arguments');
-    return submitJob(peers,args,lifetime.signal);
+    return submitJob(peers,args,lifetime.signal,{owner});
   }
   if (name==='devices_list') return {devices:peers.map(p=>p.device)};
-  if(name==='device_render')return render(peers,args);
+  if(name==='device_render')return render(peers,args,owner);
   const {device,...rest}=args;
   const peer=peers.find(p=>p.device.id===device);
   if (!peer) throw new Error('Device is offline or sharing ended. List devices again.');
@@ -188,26 +184,34 @@ export async function invoke(name, args={}, dir=registry,readOnly=false) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const flags=process.argv.slice(2);
-  if(flags.some(f=>!['--read-only','--config'].includes(f)))throw Error('Expected --read-only or --config');
+  const index=flags.indexOf('--agent');
+  let owner;
+  if(index>=0){
+    owner=flags[index+1];
+    if(!jobId(owner))throw Error('Expected a valid --agent ID');
+    flags.splice(index,2);
+  }
+  if(flags.some(f=>!['--read-only','--config'].includes(f)))throw Error('Expected --agent ID, --read-only or --config');
   const readOnly=flags.includes('--read-only');
   if(flags.includes('--config')){
-    const entry={command:process.execPath,args:[process.argv[1],...(readOnly?['--read-only']:[])]};
+    const entry=mcpEntry(owner,readOnly);
     console.log(JSON.stringify({mcpServers:{codex_devices:entry}},null,2));
     process.exit(0);
   }
   const dir=process.env.CODEX_DEVICES_DIR||registry;
-  const server=new Server({name:'codex_devices',version:'1.0.0'},{capabilities:{tools:{},resources:{}}});
-  server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:catalog(readOnly)}));
+  const limited=async()=>owner===undefined?readOnly:(await agentPolicy(dir,owner)).mode==='read'||readOnly;
+  const server=new Server({name:'codex_devices',version:'1.1.0'},{capabilities:{tools:{},resources:{}}});
+  server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:catalog(await limited())}));
   const uri='devices://sessions/online';
-  server.setRequestHandler(ListResourcesRequestSchema,async()=>({resources:[
-    {uri,name:'Online device sessions',mimeType:'application/json',description:'Current session IDs, grants and queue lengths'}]}));
+  server.setRequestHandler(ListResourcesRequestSchema,async()=>{await limited();return {resources:[
+    {uri,name:'Online device sessions',mimeType:'application/json',description:'Current session IDs, grants and queue lengths'}]};});
   server.setRequestHandler(ReadResourceRequestSchema,async({params})=>{
     if(params.uri!==uri)throw Error('Unknown resource');
-    return {contents:[{uri,mimeType:'application/json',text:JSON.stringify(await invoke('devices_list',{},dir,true))}]};
+    return {contents:[{uri,mimeType:'application/json',text:JSON.stringify(await invoke('devices_list',{},dir,true,owner))}]};
   });
   server.setRequestHandler(CallToolRequestSchema,async({params})=>{
     try {
-      const data=await invoke(params.name,params.arguments,dir,readOnly);
+      const data=await invoke(params.name,params.arguments,dir,readOnly,owner);
       return {content:[{type:'text',text:JSON.stringify(data)}]};
     } catch (error) { return {isError:true,content:[{type:'text',text:error.message}]}; }
   });

@@ -105,7 +105,7 @@ function consent(review) {
   }
   if(review.id===reviewId)return;
   reviewId=review.id;
-  if($('jobComposer').open)$('jobComposer').close();
+  for(const id of ['batchComposer','agentManager','jobComposer','jobResult'])if($(id).open)$(id).close();
   if($('checkFleet').open)$('checkFleet').close();
   if($('policy').open)$('policy').close();
   if($('webAccess').open)$('webAccess').close();
@@ -126,7 +126,9 @@ function consent(review) {
   $('deny').focus();
 }
 function render(s) {
+  const changed=fleetOpen&&state&&(state.settings.target!==s.settings.target||state.suspended!==s.suspended);
   state=s;
+  if(changed){leaveFleet();if(!s.suspended)void refreshPanel();}
   const d=s.desktop,b=s.browser,locked=d.phase!=='idle',busy=b.phase!=='idle',n=s.items.length;
   const settings=s.settings;
   text('device',settings.name+' · '+(settings.target||'待配置服务器'));
