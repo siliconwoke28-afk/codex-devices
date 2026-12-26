@@ -31,6 +31,10 @@ const capture=async(page,name)=>{
 try{
   let page=await boot();
   await capture(page,'empty');
+  await page.click('#fleetTab');
+  await page.locator('#fleetStatus').filter({hasText:'SSH'}).waitFor();
+  assert.ok(await page.locator('footer').isHidden());
+  await page.click('#localTab');
   await page.click('#settings');
   await page.fill('#target','test@localhost');
   for(const id of ['background','keepLocked','reconnect']){
@@ -71,6 +75,24 @@ try{
   await page.locator('#renderState').filter({hasText:'53%'}).waitFor();
   assert.equal(await page.locator('#renderProgress').getAttribute('value'),'53');
   await capture(page,'populated');
+  await page.evaluate(()=>{
+    fleetOpen=true;render(state);
+    displayFleet({devices:[
+      {id:'pc3-source',name:'Studio Mac',type:'desktop',grants:[{id:'a',label:'Projects',kind:'folder',write:true}],taskQueue:{pending:0},fileProtocol:1,renderProtocol:1},
+      {id:'pc4-worker',name:'Studio PC',type:'desktop',grants:[{id:'b',label:'Output',kind:'folder',write:true},{kind:'blender',label:'Blender'}],taskQueue:{pending:0},renderQueue:{pending:1},fileProtocol:1}
+    ],jobs:[{id:'demo-001',device:'pc4-worker',name:'Studio PC',phase:'rendering',progress:53,type:'render',created:Date.now()}]});
+  });
+  assert.equal(await page.locator('#devices li').count(),2);
+  await page.locator('#jobs').filter({hasText:'53%'}).waitFor();
+  await capture(page,'fleet');
+  await page.click('#newJob');
+  assert.equal(await page.locator('#jobTarget option').count(),1);
+  await page.selectOption('#jobType','render');
+  assert.equal(await page.locator('#jobTarget option').count(),1);
+  await page.click('#dismissJob');
+  await page.click('#jobs button');
+  await page.click('#fleetNo');
+  await page.click('#localTab');
   await app.evaluate(({BrowserWindow},state)=>BrowserWindow.getAllWindows()[0].webContents.send('state',state),native);
   await page.click('#webTab');
   if(process.platform==='darwin'){

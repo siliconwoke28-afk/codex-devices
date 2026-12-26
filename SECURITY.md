@@ -18,6 +18,10 @@ Use GitHub's **Security → Report a vulnerability** for private reports. Includ
 - The renderer runs the locally selected Blender application with fixed arguments, factory settings, offline mode and Python auto-execution disabled. These switches do not isolate the application. A project can reference files or direct other outputs outside the working directory. Use a dedicated low-privilege account for rendering. Never accept untrusted projects or enable automatic approval on an untrusted host.
 - The folder's write policy applies to the returned image. Allowing a whole writable folder also allows the other supported file operations there. Prefer a dedicated project folder. Always-allow for Blender permits the connected host to render future scenes and receive results whenever sharing is active.
 
+## Multi-agent access
+
+Each full-access stdio client running as the relay owner has access to the same shared devices and job results. Use trusted clients only. Use --read-only to restrict a server instance to discovery, authorized reads and inspection. File reads and app inspection may expose sensitive data. SSH account access itself is outside this policy. The management panel uses a separate authenticated SSH connection. It can submit transfers and renders, cancel jobs and end sessions. Never share generated host configurations.
+
 ## Packaging
 
 Never publish generated client packages. They contain connection metadata and a public host key. The repository should contain no user choices, browser links, host keys or server addresses. Run the repository checks before pushing. Review third-party notices when distributing packaged applications.

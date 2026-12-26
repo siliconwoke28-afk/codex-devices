@@ -95,6 +95,11 @@ test('control refs are temporary, scoped, single-use and never run a supplied pr
   assert.equal(calls[1].control,'key');
   await assert.rejects(appAction(local,set,run),/STALE/);
   assert.equal(calls.length,2);
+  const named=act('setNamed',{label:'Find',text:'search'});
+  assert((await appAction(local,named,run)).performed);
+  await assert.rejects(appAction(local,named,async a=>{
+    const data=await run(a);data.items.push({...data.items[0]});return data;
+  }),/AMBIGUOUS_CONTROL/);
 });
 test('actual native adapter rejects missing applications', {skip:!['win32','darwin'].includes(process.platform)},async()=>{
   await assert.rejects(nativeApp({op:'inspect',path:path.join(os.tmpdir(),'absent-'+randomUUID()+'.exe')}),/APP_UNAVAILABLE/);

@@ -9,13 +9,14 @@ export function validateTarget(target,relay) {
   if(relay!==undefined && (typeof relay!=='string'||!/^[A-Za-z]:\\[a-zA-Z0-9._\\-]+\\relay\.mjs$/i.test(relay)))
     throw Error('主机脚本路径无效。');
 }
-export function sshArgs({target,relay,pin,port,slot,browser,ego=false}) {
+export function sshArgs({target,relay,pin,port,slot,browser,ego=false,panel=false}) {
   validateTarget(target,relay);
   if(!Number.isInteger(slot)||slot<1||slot>16||!Number.isInteger(port)||port<1||port>65535) throw Error('设备编号或端口无效。');
   const args=['-T','-S','none','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ExitOnForwardFailure=yes',
     '-o','ForwardAgent=no','-o','ForwardX11=no','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=2','-o','ConnectTimeout=15'];
   if(pin) args.push('-p','22','-o','HostKeyAlias=codex-devices','-o','HostKeyAlgorithms=ssh-ed25519',
     '-o','UserKnownHostsFile=./host.pub','-o','GlobalKnownHostsFile='+(win?'NUL':'/dev/null'),'-o','UpdateHostKeys=no');
+  if(panel)return [...args,target,'cmd.exe /d /c node.exe "'+(relay||fallback)+'" panel'];
   args.push('-L','127.0.0.1:'+port+':127.0.0.1:'+(27960+slot),target,
     'cmd.exe /d /c node.exe "'+(relay||fallback)+'" '+slot+(ego?' ego':browser?' gui':' desktop'));
   return args;

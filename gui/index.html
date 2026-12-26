@@ -7,6 +7,7 @@
 <title>Codex Devices</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="window.js"></script>
+<script defer src="fleet.js"></script>
 </head>
 <body>
 <header>
@@ -17,6 +18,7 @@
 <nav aria-label="共享内容">
   <button id="localTab" aria-pressed="true"><i data-icon="desktop"></i>本机授权<b></b></button>
   <button id="webTab" aria-pressed="false"><i data-icon="globe"></i>浏览器<b></b></button>
+  <button id="fleetTab" aria-pressed="false"><i data-icon="app"></i>设备与任务</button>
 </nav>
 <main>
   <div id="notice" role="alert" hidden></div>
@@ -74,7 +76,36 @@
     </div>
     </div>
   </section>
+  <section id="fleet" hidden>
+    <div class="intro"><h1>设备与任务</h1><button id="refreshFleet">刷新</button></div>
+    <p id="fleetStatus" role="status">连接后可查看同一主机上的共享设备。</p>
+    <div class="group">
+      <div class="bar"><h2>在线设备</h2><span id="fleetCount"></span></div>
+      <ul id="devices"></ul>
+    </div>
+    <div class="group">
+      <div class="bar"><h2>任务队列</h2><button class="primary" id="newJob" disabled>新建任务</button></div>
+      <ul id="jobs"></ul>
+    </div>
+    <p>列表按共享会话显示。同一台电脑的浏览器和本机授权分别占一个编号。断开会话将中断该会话上的任务。</p>
+  </section>
 </main>
+<dialog id="jobComposer">
+  <form id="jobForm">
+    <h2>新建任务</h2>
+    <label>任务类型<select id="jobType"><option value="copy">跨设备复制文件</option><option value="render">Blender 单帧渲染</option></select></label>
+    <label>来源设备和共享目录<select id="jobSource" required></select></label>
+    <label>源文件相对路径<input id="jobInput" required maxlength="1024" autocomplete="off"></label>
+    <label>目标设备<select id="jobTarget" required></select></label>
+    <label id="frameLabel" hidden>帧号<input id="jobFrame" type="number" value="1" min="1" max="1048574" required></label>
+    <label>输出相对路径<input id="jobOutput" required maxlength="1024" autocomplete="off"></label>
+    <p id="jobHelp"></p><p id="jobIssue" role="alert"></p>
+    <div class="actions"><button type="button" id="dismissJob">取消</button><button class="primary" id="submitJob">提交任务</button></div>
+  </form>
+</dialog>
+<dialog id="checkFleet"><h2 id="fleetQuestion"></h2><p id="fleetDetails"></p>
+  <div class="actions"><button id="fleetNo">返回</button><button id="fleetYes">确认</button></div>
+</dialog>
 <footer>
   <div><strong id="total"></strong><small id="hint"></small></div>
   <button id="share" class="primary"></button>
@@ -93,7 +124,7 @@
   </form>
 </dialog>
 <dialog id="prefs" aria-labelledby="prefsTitle">
-  <h2 id="prefsTitle">连接设置 · 0.6.0</h2>
+  <h2 id="prefsTitle">连接设置 · 1.0.0</h2>
   <p>桌面和浏览器各占用一个设备编号。多台电脑同时连接时，请选择不同编号。</p>
   <form id="form">
     <label>设备名称<input id="name" required maxlength="32" autocomplete="off"></label>

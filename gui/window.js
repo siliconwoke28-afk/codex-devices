@@ -19,7 +19,7 @@ function icon(name){
   path.setAttribute('d',art[name]);svg.append(path);holder.append(svg);return holder;
 }
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(icon(el.dataset.icon)));
-let state,web=false,reviewId;
+let state,web=false,reviewId,fleetOpen=false;
 const labels={idle:'未共享',connecting:'正在连接',pairing:'等待配对',active:'共享中',retrying:'等待重连'};
 const accessScope=kind=>kind==='blender'?'始终允许这台服务器发送工程、调用 Blender 渲染并取回 PNG。工程可能访问本机其他文件，只接收可信工程。':kind==='app'?'始终允许对此应用启动、聚焦、读取界面、点击、填写和关闭，包括可能触发的命令。':
   '始终允许此文件夹及其子目录的写入、替换、移动、暂存和恢复，包括隐藏文件。';
@@ -31,7 +31,7 @@ function policy(item){
   text('policyScope',accessScope(item.kind));
   $('policy').showModal();
 }
-const verbs={begin:'调用 Blender 渲染单帧并返回 PNG',save:'接收新的渲染结果',open:'打开网址',navigate:'跳转网页',click:'点击网页控件',fill:'填写网页',launch:'启动应用',focus:'切到前台',inspect:'读取窗口文字和控件',set:'填写控件',press:'点击控件',close:'关闭应用',
+const verbs={setNamed:'按名称填写唯一控件',pressNamed:'按名称按下唯一控件',receive:'从其他设备接收新文件',begin:'调用 Blender 渲染单帧并返回 PNG',save:'接收新的渲染结果',open:'打开网址',navigate:'跳转网页',click:'点击网页控件',fill:'填写网页',launch:'启动应用',focus:'切到前台',inspect:'读取窗口文字和控件',set:'填写控件',press:'点击控件',close:'关闭应用',
   mkdir:'创建目录',write:'写入文件',move:'移动项目',trash:'移入暂存区',copy:'复制文件',restore:'恢复项目'};
 const el=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const text=(id,value)=>{$(id).textContent=value;};
@@ -105,6 +105,8 @@ function consent(review) {
   }
   if(review.id===reviewId)return;
   reviewId=review.id;
+  if($('jobComposer').open)$('jobComposer').close();
+  if($('checkFleet').open)$('checkFleet').close();
   if($('policy').open)$('policy').close();
   if($('webAccess').open)$('webAccess').close();
   $('always').hidden=!review.persist;
@@ -114,7 +116,7 @@ function consent(review) {
   const box=$('details');box.replaceChildren();
   for(const [label,value] of [['授权目标',review.path],['相对路径',review.relative],['目标路径',review.to],
     ['控件',review.control&&review.control.role+' · '+review.control.label],
-    [['begin','save'].includes(review.op)?'任务信息':review.encoding==='base64'?'文件内容（Base64）':'写入内容',review.text]]){
+    [['begin','save','receive'].includes(review.op)?'任务信息':review.encoding==='base64'?'文件内容（Base64）':'写入内容',review.text]]){
     if(value===undefined)continue;
     const safe=String(value).replace(/[\u202a-\u202e\u2066-\u2069]/g,'�');
     box.append(el('dt',label),el('dd',safe||'（空内容）'));
@@ -128,9 +130,12 @@ function render(s) {
   const d=s.desktop,b=s.browser,locked=d.phase!=='idle',busy=b.phase!=='idle',n=s.items.length;
   const settings=s.settings;
   text('device',settings.name+' · '+(settings.target||'待配置服务器'));
-  $('local').hidden=web;$('web').hidden=!web;
+  $('local').hidden=fleetOpen||web;$('web').hidden=fleetOpen||!web;
+  $('fleet').hidden=!fleetOpen;
+  document.querySelector('footer').hidden=fleetOpen;
+  $('fleetTab').setAttribute('aria-pressed',String(fleetOpen));
   for(const [id,selected,active,status,item] of [['localTab',!web,locked,'status',d],['webTab',web,busy,'webStatus',b]]){
-    $(id).setAttribute('aria-pressed',selected?'true':'false');
+    $(id).setAttribute('aria-pressed',selected&&!fleetOpen?'true':'false');
     $(id).querySelector('b').className=active?'live':'';
     text(status,labels[item.phase]);$(status).dataset.phase=item.phase;
   }
@@ -227,8 +232,9 @@ $('form').onsubmit=async e=>{
 };
 $('import').onclick=async()=>{if(await send('pick','config')&&state.pinned)$('prefs').close();};
 $('remember').onchange=e=>send('settings',{...state.settings,remember:e.target.checked});
-$('localTab').onclick=()=>{web=false;render(state);};
-$('webTab').onclick=()=>{web=true;render(state);};
+$('localTab').onclick=()=>switchView('local');
+$('webTab').onclick=()=>switchView('web');
+$('fleetTab').onclick=()=>switchView('fleet');
 $('addBlender').onclick=()=>send('pick','blender');
 $('addApp').onclick=()=>send('pick','app');
 $('addFolder').onclick=()=>send('pick','folder');

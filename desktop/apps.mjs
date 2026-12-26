@@ -26,7 +26,19 @@ export function describe(local,a) {
   if(!item || !item[a.op] || Date.now()>=item.expires) throw Error('STALE_CONTROL');
   return {role:item.role,label:item.label};
 }
+// Bind an exact unique label to the same short-lived control used by inspect.
+// Inspection runs only after the local decision, followed by native identity checks.
+export async function resolveNamed(local,a,run=nativeApp){
+  validateDesktop(a,[local.grant]);
+  if(!['pressNamed','setNamed'].includes(a.op))return a;
+  const op=a.op==='pressNamed'?'press':'set';
+  const {controls}=await appAction(local,{kind:'app',grant:a.grant,op:'inspect'},run);
+  const matches=controls.filter(c=>c[op]&&c.label===a.label);
+  if(matches.length!==1)throw Error('AMBIGUOUS_CONTROL');
+  return {kind:'app',grant:a.grant,op,ref:matches[0].ref,...(op==='set'?{text:a.text}:{})};
+}
 export async function appAction(local,a,run=nativeApp) {
+  a=await resolveNamed(local,a,run);
   describe(local,a);
   if(a.kind!=='app') throw Error('APP_UNAVAILABLE');
   checkRoot(local);

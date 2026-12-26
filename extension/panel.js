@@ -19,20 +19,24 @@ function onPage(op, expectedUrl, action, group, version) {
   const visible = n => n.isConnected && n.getClientRects().length && getComputedStyle(n).visibility==='visible'
     && !n.closest('[hidden],[inert],[aria-hidden="true"]') && !n.disabled;
   function field(n) {
-    return (n instanceof HTMLTextAreaElement || n instanceof HTMLInputElement && ['text','search'].includes(n.type))
+    return (n instanceof HTMLSelectElement&&!n.multiple || n instanceof HTMLTextAreaElement || n instanceof HTMLInputElement && ['text','search','date'].includes(n.type))
       && !n.readOnly && !/password|passcode|cc-|one-time-code|otp|密码|验证码/i.test([n.autocomplete,n.name,n.id,n.placeholder,n.ariaLabel].join(' '));
   }
   function describe(n) {
     const label=(n.getAttribute('aria-label') || n.innerText || n.getAttribute('placeholder') || n.labels?.[0]?.innerText || n.title || '').trim();
-    return {tag:n.localName,label:label.slice(0,160),kind:field(n)?'fill':'click'};
+    const select=n instanceof HTMLSelectElement;
+    const options=select?Array.from(n.options).filter(o=>!o.matches(':disabled')&&!o.hidden).slice(0,20).map(o=>o.label.slice(0,80)):undefined;
+    const checked=n instanceof HTMLInputElement&&['checkbox','radio'].includes(n.type)?n.checked:undefined;
+    return {tag:n.localName,label:label.slice(0,160),kind:field(n)?'fill':'click',type:n.type,options,checked};
   }
   const signature=n=>JSON.stringify([describe(n),n.href,n.target,n.download,n.hasAttribute('download'),n.getAttribute('onclick'),
+    n instanceof HTMLSelectElement?Array.from(n.options).map(o=>[o.label,o.value,o.selected,o.disabled,o.hidden]):null,
     n.getAttribute('role'),n.type,n.name,n.form?.action,n.getAttribute('formaction'),n.innerText?.slice(0,2048)]);
   if (op === 'snapshot') {
     const refs=new Map();
     const elements=[];
-    for (const n of document.querySelectorAll('a[href],button,input,textarea,[role="button"],[role="link"]')) {
-      if (!visible(n) || n.matches('input,textarea') && !field(n)) continue;
+    for (const n of document.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="link"]')) {
+      if (!visible(n) || n.matches('input:not([type=checkbox]):not([type=radio]),textarea,select') && !field(n)) continue;
       if (!field(n) && !describe(n).label) continue;
       const ref=version+':'+refs.size;
       refs.set(ref,{n,check:signature(n)});
@@ -59,8 +63,19 @@ function onPage(op, expectedUrl, action, group, version) {
   delete globalThis[cache];
   if (action.kind==='click') n.click();
   else {
-    const proto=n instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
-    Object.getOwnPropertyDescriptor(proto,'value').set.call(n,action.text);
+    if(n instanceof HTMLSelectElement){
+      const options=Array.from(n.options).filter(o=>!o.matches(':disabled')&&!o.hidden&&!o.closest('[hidden]')&&o.label===action.text);
+      if(options.length!==1)throw Error('Expected a unique option');
+      n.selectedIndex=options[0].index;
+    }else{
+      if(n.type==='date'){
+        const test=document.createElement('input');
+        test.type='date';test.value=action.text;
+        if(!test.value||test.value!==action.text)throw Error('Expected a date');
+      }
+      const proto=n instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(n,action.text);
+    }
     n.dispatchEvent(new Event('input',{bubbles:true}));
     n.dispatchEvent(new Event('change',{bubbles:true}));
   }

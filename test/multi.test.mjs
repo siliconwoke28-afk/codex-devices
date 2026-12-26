@@ -22,7 +22,7 @@ test('browser commands require explicit scope, exact origins, tab IDs and known 
   assert.throws(()=>validateAction({kind:'snapshot'},device));
   assert.throws(()=>validateAction({kind:'browser',op:'tabs'}));
 });
-test('browser sharing through the actual extension, local link and host relay',{timeout:150000},async()=>{
+test('browser sharing through the actual extension, local link and host relay',{timeout:240000},async()=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'device-multi-'));
   let ctx,relay,pairing;
   const host={target:'test@localhost'};
@@ -30,7 +30,7 @@ test('browser sharing through the actual extension, local link and host relay',{
     res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});
     res.end('<title>'+req.headers.host.split(':')[0]+'</title><main style="height:2500px">Test page '+
       '<input type="search" aria-label="Search"><button onclick="this.textContent=\'Sent\'">Send</button>'+
-      '<a href="/next">More</a><a href="http://three.test/">Outside</a></main>');
+      '<a href="/next">More</a><a href="http://three.test/">Outside</a><select aria-label="Size"><option>Small</option><option>Large</option></select></main>');
   });
   const forward=net.createServer(socket=>{
     const back=net.connect(relay.port,'127.0.0.1');
@@ -107,11 +107,19 @@ test('browser sharing through the actual extension, local link and host relay',{
     assert.equal(tabs.length,1);
     const id=tabs[0].tab;
     const snap=async(tab=id)=>call('snapshot',{tab});
+    assert.equal((await call('wait',{tab:id,query:'Test page'})).found,true);
+    assert.equal((await call('find',{tab:id,query:'Send'})).elements.length,1);
     const first=await snap();
     await assert.rejects(call('open',{url:'https://three.test'}),/outside shared scope/);
     await assert.rejects(call('click',{tab:id,ref:first.elements[3].ref}),/OUT_OF_SCOPE/);
     await call('fill',{tab:id,ref:first.elements[0].ref,text:'hello'});
     assert.equal(await tab.locator('input').inputValue(),'hello');
+    const picker=(await snap()).elements.find(el=>el.tag==='select');
+    assert.deepEqual(picker.options,['Small','Large']);
+    const change=call('fill',{tab:id,ref:picker.ref,text:'Large'});
+    await panel.click('#allow');
+    await change;
+    assert.equal(await tab.locator('select').inputValue(),'Large');
     const send=(await snap()).elements[1];
     const denied=assert.rejects(call('click',{tab:id,ref:send.ref}),/declined/);
     await panel.click('#reject');

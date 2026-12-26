@@ -15,11 +15,29 @@ const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 export function validateRender(a,grants){
   check(a?.kind==='render'&&jobId(a.job));
   const g=grants.find(item=>item.id===a.grant);
-  const folder=['source','save','publish','discard'].includes(a.op);
+  const folder=['source','save','publish','discard','readFile','receive','commitFile'].includes(a.op);
   check(g&&g.kind===(folder?'folder':'blender'));
-  if(folder&&a.op!=='source')check(g.write);
+  if(folder&&!['source','readFile'].includes(a.op))check(g.write);
   const keys=['kind','op','grant','job'];
   switch(a.op){
+    case 'readFile':
+      keys.push('path','offset','version');
+      parts(a.path);
+      check(a.offset===0?a.version===undefined:digest(a.version));
+      break;
+    case 'receive':
+      keys.push('path','offset','size','data','client');
+      parts(a.path);
+      check(typeof a.client==='string'&&/^[\p{L}\p{N} _.-]{1,32}$/u.test(a.client));
+      check(validSize(a.size)||a.size===0);
+      check(typeof a.data==='string'&&a.data.length<=Math.ceil(chunk/3)*4);
+      check(Buffer.from(a.data,'base64').toString('base64')===a.data&&
+        Buffer.byteLength(a.data,'base64')===Math.min(chunk,a.size-a.offset)&&(a.size===0||a.size>a.offset));
+      break;
+    case 'commitFile':
+      keys.push('sha256');
+      check(digest(a.sha256));
+      break;
     case 'source':
       keys.push('path','offset','version','output');
       if(a.output!==undefined)scenePath(a.output,'.png');

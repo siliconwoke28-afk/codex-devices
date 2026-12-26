@@ -1,5 +1,6 @@
 import {validateDesktop,validateGrants} from './desktop/schema.mjs';
 import http from 'node:http';
+import {taskQueue,validateCopy,panelRequest} from './platform.mjs';
 import {discover,request} from './peers.mjs';
 import {scheduler,renderChannel,capable,validateTask} from './scheduler.mjs';
 import os from 'node:os';
@@ -111,9 +112,23 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
     clearTimeout(current.timer);
     current.resolve(result);
   }
+  function perform(action,signal){
+    signal.throwIfAborted();
+    if(job)return Promise.resolve({error:'DEVICE_BUSY'});
+    return new Promise(resolve=>{
+      const cancel=()=>{if(job===pending)finish({error:'Caller disconnected'});};
+      const pending=job={id:randomUUID(),action,deadline:Date.now()+timeout,delivered:false,resolve:value=>{
+        signal.removeEventListener('abort',cancel);
+        resolve(value);
+      }};
+      signal.addEventListener('abort',cancel,{once:true});
+      pending.timer=setTimeout(expire,timeout+5);
+    });
+  }
   function disconnect() {
     finish({error:'Device disconnected. Check the device before retrying.'});
     if (session && !stopped && onEnd) setTimeout(onEnd,500);
+    session?.tasks?.close();
     session?.scheduler?.close();
     session?.render?.close();
     session = null;
@@ -143,13 +158,24 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
       const data = await readBody(req,large);
       expire();
       if (isControl) {
-        if (req.url === '/status') return send({device:session?.scheduler?
-          {...session.device,renderQueue:session.scheduler.summary()}:session?.device||null});
+        if(req.url==='/status')return send({device:session?{...session.device,taskQueue:session.tasks.summary(),
+          ...(session.scheduler?{renderQueue:session.scheduler.summary()}:{})}:null});
+        if(req.url==='/disconnect'||req.url==='/jobs'){
+          const peer=session;
+          if(!peer||peer.device.id!==data.device)return send({error:'SESSION_ENDED'},409);
+          if(req.url==='/disconnect'){disconnect();return send({stopped:true});}
+          if(data.op==='submit'&&data.type==='copy'){
+            const src=await findSource(data.task?.source);
+            validateCopy(data.task,peer.device,src?.device);
+          }
+          try{return send({result:peer.tasks.run(data)});}
+          catch(e){return send({error:e.message},409);}
+        }
         if(req.url==='/transfer'||req.url==='/tasks'){
           const peer=session;
           if(!peer?.render||data.device!==peer.device.id)return send({error:'SESSION_ENDED'},409);
           if(req.url==='/transfer'){
-            if(!['source','save','publish','discard'].includes(data.action?.op))return send({error:'Invalid transfer'},400);
+            if(!['source','save','publish','discard','readFile'].includes(data.action?.op))return send({error:'Invalid transfer'},400);
             const cancel=new AbortController();
             res.once('close',()=>cancel.abort());
             try{return send(await peer.render.dispatch(data.action,cancel.signal));}
@@ -167,14 +193,9 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
         if(desktop) validateDesktop(data.action,session.device.grants);
         else validateAction(data.action,session.device);
         if (job) return send({error:'Device busy'},409);
-        res.once('close', () => {
-          if (job?.owner === res) finish({error:'Caller disconnected'});
-        });
-        const result = await new Promise(resolve => {
-          job = {id:randomUUID(), action:data.action, deadline:Date.now()+timeout, delivered:false, resolve, owner:res};
-          job.timer = setTimeout(expire,timeout+5);
-        });
-        return send(result);
+        const caller=new AbortController();
+        res.once('close',()=>caller.abort());
+        return send(await perform(data.action,caller.signal));
       }
       if (req.url === '/pair') {
         if (!code || session || Date.now() > pairingEnds || auth !== 'Bearer '+code) return send({error:'Invalid or expired code'},403);
@@ -184,6 +205,8 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
           validateGrants(data.grants);
           Object.assign(device,{type:'desktop',grants:data.grants});
           if(data.renderProtocol===1)device.renderProtocol=1;
+          if(data.fileProtocol===1&&device.renderProtocol===1)device.fileProtocol=1;
+          if(data.clientVersion==='1.0.0')device.clientVersion=data.clientVersion;
         } else if(ego) {
           if(data.scope!=='all'||data.engine!=='ego')fail('Expected a dedicated ego workspace');
           Object.assign(device,{type:'browser',engine:'ego',scope:'all',sites:[]});
@@ -203,6 +226,9 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
           session.render=renderChannel(device.grants);
           if(capable(device))session.scheduler=scheduler({device,dispatch:session.render.dispatch,find:findSource,interval:renderInterval});
         }
+        session.tasks=taskQueue({device,find:findSource,dispatch:session.render?.dispatch,action:perform,
+          validate:a=>desktop?validateDesktop(a,device.grants):validateAction(a,device)});
+        device.taskQueue=session.tasks.summary();
         onPair?.();
         return send({key:session.key,device});
       }
@@ -248,7 +274,7 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
             return send({accepted:true});
           }
         }
-        const reason=desktop ? (['DECLINED','PATH_CHANGED','STALE_CONTROL','APP_UNAVAILABLE','ACCESS_DENIED','NEED_BASE64'].includes(data.reason) ? data.reason : 'Action unavailable') : 'Action declined, expired or page changed. Request a fresh snapshot.';
+        const reason=desktop ? (['DECLINED','AMBIGUOUS_CONTROL','PATH_CHANGED','STALE_CONTROL','APP_UNAVAILABLE','ACCESS_DENIED','NEED_BASE64'].includes(data.reason) ? data.reason : 'Action unavailable') : 'Action declined, expired or page changed. Request a fresh snapshot.';
         const browserError=!desktop && ['OUT_OF_SCOPE','TAB_UNAVAILABLE','REFRESH_SNAPSHOT','ACCESS_REVOKED','DECLINED','EGO_UNAVAILABLE'].includes(data.reason);
         finish(data.ok === true ? {device:session.device, result:data.result} : {error:browserError?data.reason:reason});
         return send({accepted:true});
@@ -279,6 +305,21 @@ export async function startRelay({slot, desktop = false, ego = false, dir = regi
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if(process.argv[2]==='panel'){
+    const {createInterface}=await import('node:readline');
+    const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
+    for await(const line of lines){
+      try{
+        if(Buffer.byteLength(line)>16384)throw Error();
+        const args=JSON.parse(line);
+        const result=await panelRequest(process.env.CODEX_DEVICES_DIR||registry,args,AbortSignal.timeout(16000));
+        console.log(JSON.stringify({result}));
+      }catch(e){
+        const message=['Device offline','Queue full','Output already queued','Invalid job','Publication in progress'].includes(e.message)?e.message:'Invalid or expired request';
+        console.log(JSON.stringify({error:message}));
+      }
+    }
+  }else{
   const desktop=process.argv[3]==='desktop';
   const ego=process.argv[3]==='ego';
   const relay = await startRelay({slot:Number(process.argv[2]),desktop,ego,onEnd:()=>close(),
@@ -301,4 +342,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   process.once('SIGINT',close);
   process.once('SIGTERM',close);
+  }
 }

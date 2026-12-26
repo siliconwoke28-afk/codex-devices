@@ -31,7 +31,7 @@ export function post(port,route,data,key,signal,client='desktop') {
 }
 
 function reason(e) {
-  if(['DECLINED','STALE_CONTROL','APP_UNAVAILABLE'].includes(e.message)) return e.message;
+  if(['DECLINED','AMBIGUOUS_CONTROL','STALE_CONTROL','APP_UNAVAILABLE'].includes(e.message)) return e.message;
   if(e.message==='Use base64 for binary data') return 'NEED_BASE64';
   if(['EACCES','EPERM'].includes(e.code)) return 'ACCESS_DENIED';
   return 'PATH_CHANGED';
@@ -51,9 +51,9 @@ async function renderLoop({call,signal,locals,approve,launch,notify,interval}){
         const active=AbortSignal.any([signal,job.abort.signal,AbortSignal.timeout(Math.max(1,msg.remaining-300))]);
         job.work=(async()=>{
           validateRender(a,locals.map(l=>l.grant));
-          if(a.op==='begin'||(a.op==='save'&&!a.offset)){
+          if(a.op==='begin'||(['save','receive'].includes(a.op)&&!a.offset)){
             const action={kind:'render',op:a.op,path:a.path,text:a.op==='begin'?
-              a.client+' · '+a.size+' bytes · frame '+a.frame:a.size+' bytes · PNG'};
+              a.client+' · '+a.size+' bytes · frame '+a.frame:a.op==='receive'?a.client+' · '+a.size+' bytes':a.size+' bytes · PNG'};
             if(!await approve({action,path:local.root,remaining:msg.remaining},active))throw Error('DECLINED');
             active.throwIfAborted();
             const current=await call('/render/poll');
@@ -86,8 +86,8 @@ async function renderLoop({call,signal,locals,approve,launch,notify,interval}){
 export async function share({port,code,locals,name,signal,approve,log,interval=700,onReady,launch,notify}) {
   const grants=locals.map(x=>x.grant);
   validateGrants(grants);
-  const canRender=grants.some(g=>g.kind==='blender'||g.write);
-  const paired=await post(port,'/pair',{name,grants,...(canRender?{renderProtocol:1}:{})},code,signal);
+  const canRender=grants.some(g=>['blender','folder'].includes(g.kind));
+  const paired=await post(port,'/pair',{name,grants,clientVersion:'1.0.0',...(canRender?{renderProtocol:1,fileProtocol:1}:{})},code,signal);
   const {key}=paired;
   const channel=new AbortController();
   signal=AbortSignal.any([signal,channel.signal]);
@@ -113,7 +113,7 @@ export async function share({port,code,locals,name,signal,approve,log,interval=7
         pending=job;
         try {
           validateDesktop(a,grants);
-          const control=describe(local,a);
+          const control=a.label?{role:'按名称匹配唯一控件',label:a.label}:describe(local,a);
           log('请求 '+(local.grant.kind==='app'?'程序':'目录')+' '+local.root+' '+a.op+' '+(a.path||''));
           if(a.kind==='files' && readonly.includes(a.op)) job.yes=true;
           else approve({path:local.root,action:a,control,remaining:msg.remaining},job.abort.signal)

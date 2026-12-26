@@ -25,6 +25,7 @@ function source(local,a){
   if(a.output)check(!resolve(local,a.output,true).stat,'OUTPUT_EXISTS');
   const {file,stat}=resolve(local,a.path);
   check(!a.offset||a.version===version(stat),'SCENE_CHANGED');
+  if(a.op==='readFile'&&stat.isFile()&&stat.size===0n&&!a.offset)return {size:0,version:version(stat),data:''};
   return {size:Number(stat.size),version:version(stat),data:read(file,stat,a.offset)};
 }
 function append(item,a){
@@ -145,20 +146,22 @@ export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=
       const temp=path.join(path.dirname(file),'.device-render-'+randomUUID());
       const fd=fs.openSync(temp,'wx',0o600);
       const {dev,ino}=fs.fstatSync(fd,{bigint:true});
-      saves.set(a.job,{grant:a.grant,local,temp,fd,dev,ino,job:a.job,path:a.path,output:true,size:a.size,sha256:a.sha256,offset:0,hash:hash()});
+      saves.set(a.job,{grant:a.grant,local,temp,fd,dev,ino,job:a.job,path:a.path,output:a.op==='save',size:a.size,sha256:a.sha256,offset:0,hash:hash()});
     }
     const item=saves.get(a.job);
-    check(item?.grant===a.grant&&item.path===a.path&&item.size===a.size&&item.sha256===a.sha256);
+    check(item?.grant===a.grant&&item.output===(a.op==='save')&&item.path===a.path&&item.size===a.size&&item.sha256===a.sha256);
     scheduleDiscard(item);
     return append(item,a);
   }
   async function execute(local,a){
     signal.throwIfAborted();
     validateRender(a,[local.grant]);
-    if(a.op==='discard'||a.op==='publish'){
+    if(['discard','publish','commitFile'].includes(a.op)){
       const item=saves.get(a.job);
       check(item?.grant===a.grant);
       if(a.op==='discard'){discard(item);return {removed:true};}
+      check(item.output===(a.op==='publish'));
+      if(!item.output)item.sha256=a.sha256;
       clearTimeout(item.timer);
       try{
         seal(item,item.sha256);
@@ -176,8 +179,8 @@ export function renderClient({signal,launch=launchBlender,notify=()=>{},timeout=
         return {saved:true};
       }finally{discard(item);}
     }
-    if(a.op==='source')return source(local,a);
-    if(a.op==='save')return save(local,a);
+    if(a.op==='source'||a.op==='readFile')return source(local,a);
+    if(a.op==='save'||a.op==='receive')return save(local,a);
     if(a.op==='dispose'&&worker?.job===a.job&&worker.grant===a.grant){
       await dispose(worker);
       return {removed:true};

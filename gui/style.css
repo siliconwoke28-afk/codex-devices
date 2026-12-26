@@ -82,6 +82,19 @@ small{margin-top:3px}
 .engines{display:flex;gap:4px;background:#e4ebe9;border-radius:11px;padding:4px;margin-top:17px}
 .engines button{flex:1;background:transparent;border:0;color:var(--muted);min-height:38px}
 .engines [aria-pressed=true]{background:white;box-shadow:0 1px 4px #16251f18;color:var(--accent)}
+#fleetStatus,#jobHelp,#fleetDetails{overflow-wrap:anywhere}
+#fleetCount{color:var(--muted);font-size:13px}
+#fleet li>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#fleet li small{display:block;color:var(--muted)}
+#fleet .fault,#jobIssue{color:var(--red)}
+#fleet li span{font-size:13px;font-weight:550;color:var(--accent)}
+#fleet li button{padding:5px 10px;font-size:13px}
+#fleet li .id{font-variant-numeric:tabular-nums;color:var(--muted)}
+#fleet li progress{display:block;margin-top:7px;max-width:260px}
+#jobComposer select{min-height:38px}
+#jobComposer label{margin-top:12px}
+#jobHelp,#jobIssue{font-size:13px}
+#jobIssue:empty{display:none}
 #egoProfile{margin-bottom:10px}
 #egoHelp{overflow-wrap:anywhere}
 .instructions .bar{padding:0 0 8px;border:0}

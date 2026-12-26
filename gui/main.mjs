@@ -2,11 +2,29 @@ import {app,BrowserWindow,Menu,Tray,nativeImage,ipcMain,dialog,shell,clipboard,p
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {fleetConnection} from './fleet.mjs';
 import {Devices} from './model.mjs';
 import {browserLink} from './link.mjs';
 import {validateTarget} from '../desktop/tunnel.mjs';
 
 const root=import.meta.dirname;
+let fleet,connectedHost;
+function closeFleet(){
+  fleet?.close();
+  fleet=connectedHost=undefined;
+}
+async function manage(data){
+  if(data?.op==='leave'){closeFleet();return;}
+  if(model.sleeping||model.locked||!model.settings.target)throw Error('请先解锁电脑并配置服务器。');
+  const host=model.host();
+  const key=JSON.stringify(host);
+  if(key!==connectedHost||!fleet||fleet.closed){
+    closeFleet();
+    fleet=fleetConnection(host);
+    connectedHost=key;
+  }
+  return fleet.request(data);
+}
 const ui=pathToFileURL(path.join(root,'index.html')).href;
 const mac=process.platform==='darwin';
 let win,tray,model,picking=false,quitting=false;
@@ -77,6 +95,7 @@ async function pick(kind) {
 }
 async function handle(op,data){
   if(op==='state')return model.state();
+  if(['settings','stopAll','pick'].includes(op))closeFleet();
   if(!mac&&op==='engine'&&data==='ego')throw Error('当前 ego(lite) 适配器仅支持 macOS。');
   if(op==='answer')model.answer(data.id,data.yes===true,data.always===true);
   else if(op==='stopAll')model.stopAll();
@@ -136,13 +155,17 @@ function start() {
   win.on('close',event=>{
     if(quitting)return;
     event.preventDefault();
+    closeFleet();
     model.power('close');
     win.hide();
   });
-  for(const event of ['suspend','resume','lock-screen','unlock-screen'])powerMonitor.on(event,()=>model.power(event));
+  for(const event of ['suspend','resume','lock-screen','unlock-screen'])powerMonitor.on(event,()=>{closeFleet();model.power(event);});
   ipcMain.handle('devices',async(e,op,data)=>{
     if(e.sender!==win.webContents || e.senderFrame!==win.webContents.mainFrame || e.senderFrame.url!==ui)return;
-    try{return {state:await handle(op,data)};}
+    try{
+      if(op==='fleet')return {fleet:await manage(data)};
+      return {state:await handle(op,data)};
+    }
     catch(error) {
       const text=/[\u4e00-\u9fff]/.test(error.message)&&!error.code?error.message:'项目或配置不可用，请检查路径、权限或重新选择。';
       return {state:model.state(),error:text};
@@ -157,6 +180,6 @@ else {
   app.setName('Codex Devices');
   app.on('second-instance',show);
   app.on('activate',show);
-  app.on('before-quit',()=>{quitting=true;model?.stopAll();tray?.destroy();});
+  app.on('before-quit',()=>{quitting=true;closeFleet();model?.stopAll();tray?.destroy();});
   app.whenReady().then(start).catch(e=>{dialog.showErrorBox('Codex Devices',e.message);app.quit();});
 }

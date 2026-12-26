@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {startRelay} from '../relay.mjs';
+import {panelRequest} from '../platform.mjs';
 import {invoke} from '../mcp.mjs';
 import {share} from '../desktop/session.mjs';
 import {grantLocal} from '../desktop/files.mjs';
@@ -209,6 +210,88 @@ test('changed input, invalid result hash and destination race never overwrite fi
   await client.close();
   assert.equal(fs.readFileSync(path.join(root,'a.png'),'utf8'),'existing');
   assert.deepEqual(fs.readdirSync(root).sort(),['a.png','in.blend']);
+});
+async function finishJob(x,item){
+  for(let i=0;i<200;i++){
+    const {result}=await invoke('device_tasks',{device:item.device,op:'status',job:item.job},x.dir);
+    if(terminal.includes(result.phase))return result;
+    await delay(50);
+  }
+  throw Error('Timeout');
+}
+test('file transfer from read-only source, empty file, digest and no overwrite',async t=>{
+  const x=await setup(t,{write:false});
+  const dest=path.join(x.root,'destination');
+  fs.mkdirSync(dest);
+  const to=grantLocal(dest,'folder',true);
+  const d=await x.connect(14,'Target',to);
+  const submit={device:d.device,op:'submit',source:x.src.device,from:x.task.folder,path:'camera.blend',to:to.grant.id,output:'copy.bin'};
+  const transfer=extra=>invoke('device_transfer',{...submit,...extra},x.dir);
+  for(const arg of [{output:'../escape'},{path:'../outside'},{source:d.device},{to:x.task.folder}])
+    await assert.rejects(transfer(arg));
+  const result=await finishJob(x,await transfer());
+  assert.equal(result.phase,'done',JSON.stringify(result));
+  assert.equal(result.sha256,digest(input));
+  assert.deepEqual(fs.readFileSync(path.join(dest,'copy.bin')),input);
+  assert.deepEqual(x.prompts,['receive']);
+  assert.equal((await finishJob(x,await transfer())).error,'OUTPUT_EXISTS');
+  fs.writeFileSync(path.join(x.base,'zero'),'');
+  const queued=await transfer({path:'zero',output:'zero'});
+  assert.equal((await finishJob(x,queued)).phase,'done');
+  assert.equal(fs.statSync(path.join(dest,'zero')).size,0);
+  const view=await invoke('devices_overview',{},x.dir);
+  assert.equal(view.devices.length,3);
+  assert.equal(view.jobs.length,3);
+  assert.ok(!JSON.stringify(view).includes(x.root));
+  await panelRequest(x.dir,{op:'disconnect',device:d.device});
+  assert.equal((await invoke('devices_list',{},x.dir)).devices.length,2);
+});
+test('parallel workflows bind grants to their sessions before dispatch',async t=>{
+  const x=await setup(t);
+  const other=path.join(x.root,'other');
+  fs.mkdirSync(other);
+  const g=grantLocal(other,'folder',true);
+  const second=await x.connect(14,'Other',g);
+  const plan=(device,grant,path)=>({device,steps:[{kind:'files',op:'mkdir',grant,path}]});
+  const first=plan(x.src.device,x.task.folder,'first'),last=plan(second.device,g.grant.id,'second');
+  const send=jobs=>invoke('device_dispatch',{jobs},x.dir);
+  await assert.rejects(send([first,first]));
+  await assert.rejects(send([first,plan(second.device,x.task.folder,'outside')]));
+  assert.equal((await invoke('devices_overview',{},x.dir)).jobs.length,0);
+  const {jobs}=await send([first,last]);
+  const results=await Promise.all(jobs.map(j=>finishJob(x,j)));
+  assert.ok(results.every(j=>j.phase==='done'));
+  assert.deepEqual(fs.readdirSync(other),['second']);
+  assert.deepEqual(fs.readdirSync(x.base).sort(),['camera.blend','first']);
+});
+test('workflows prevalidate all steps, stop on failure, and cancel pending approval',async t=>{
+  const prompt=Promise.withResolvers();
+  const x=await setup(t,{approve:async(a,s)=>{
+    if(a.path==='hold'){
+      prompt.resolve();await delay(5000,undefined,{signal:s}).catch(()=>{});return true;
+    }
+    return a.path!=='deny';
+  }});
+  const step=(op,path,extra)=>({kind:'files',op,path,grant:x.task.folder,...extra});
+  const task=steps=>invoke('device_tasks',{op:'submit',device:x.src.device,steps},x.dir);
+  await assert.rejects(task([step('mkdir','wrong'),step('read','../no')]));
+  const ok=await finishJob(x,await task([step('mkdir','new'),step('write','new/name',{text:'hello'}),step('read','new/name')]));
+  assert.equal(ok.result.text,'hello');
+  assert.equal(ok.completed,3);
+  const failed=await finishJob(x,await task([step('mkdir','deny'),step('mkdir','never')]));
+  assert.equal(failed.error,'DECLINED');
+  const pending=await task([step('mkdir','hold'),step('mkdir','also-never')]);
+  await prompt.promise;
+  const behind=await task([step('mkdir','queued')]);
+  for(const item of [behind,pending]){
+    await panelRequest(x.dir,{op:'cancel',kind:'task',device:item.device,job:item.job});
+    assert.equal((await finishJob(x,item)).phase,'cancelled');
+  }
+  await delay(100);
+  assert.deepEqual(fs.readdirSync(x.base).sort(),['camera.blend','new']);
+  const view=await panelRequest(x.dir,{op:'overview'});
+  assert.equal(view.jobs.length,4);
+  assert.ok(!JSON.stringify(view).includes('hello'));
 });
 test('Blender CLI smoke test with two relays and a real Cycles frame',{skip:!process.env.BLENDER_BIN,timeout:200000},async t=>{
   const x=await setup(t,{real:process.env.BLENDER_BIN});

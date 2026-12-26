@@ -1,6 +1,6 @@
 export const ops={
   files:['list','read','write','mkdir','copy','move','trash','restore'],
-  app:['launch','focus','inspect','press','set','close']
+  app:['launch','focus','inspect','press','set','pressNamed','setNamed','close']
 };
 export const readonly=['list','read'];
 const check=ok=>{if(!ok) throw Error('Invalid desktop request');};
@@ -59,11 +59,15 @@ export function validateDesktop(a,grants) {
       if(a.encoding==='base64') check(Buffer.from(a.text,'base64').toString('base64')===a.text);
     }
   } else {
+    if(['pressNamed','setNamed'].includes(a.op)){
+      keys.push('label');
+      check(typeof a.label==='string'&&a.label.trim()&&a.label.length<=120&&!/[\p{C}]/u.test(a.label));
+    }
     if(['set','press'].includes(a.op)) {
       keys.push('ref');
       check(typeof a.ref==='string' && /^[a-f0-9]{64}$/.test(a.ref));
     }
-    if(a.op==='set') {
+    if(a.op==='set'||a.op==='setNamed') {
       keys.push('text');
       check(typeof a.text==='string' && a.text.length<=2000 && !a.text.includes('\0'));
     }

@@ -47,12 +47,36 @@ test('one use pairing, origin checks, forbidden action, revocation', async t=>{
 });
 test('two same-name machines, actual MCP stdio, single delivery, no cross-routing',async t=>{
   const a=await setup(t,15);
+  t.after(()=>a.relay.close());
   const b=await setup(t,16,{dir:a.dir});
   const client=new Client({name:'devices-test',version:'1'});
   try {
     const first=await a.post('/pair',info), second=await b.post('/pair',info);
     await client.connect(new StdioClientTransport({command:process.execPath,args:[path.join(import.meta.dirname,'../mcp.mjs')],env:{CODEX_DEVICES_DIR:a.dir}}));
     assert((await client.listTools()).tools.some(tool=>tool.name==='device_render'));
+    const panel=spawn(process.execPath,[path.join(import.meta.dirname,'../relay.mjs'),'panel'],{
+      env:{...process.env,CODEX_DEVICES_DIR:a.dir},windowsHide:true,stdio:['pipe','pipe','ignore']});
+    let answer='';
+    panel.stdout.on('data',b=>{answer+=b;});
+    const stopped=once(panel,'close');
+    panel.stdin.end(JSON.stringify({op:'overview'})+'\n');
+    await stopped;
+    const overview=JSON.parse(answer).result;
+    assert.equal(overview.devices.length,2);
+    assert(!answer.includes(first.key));
+    const {resources}=await client.listResources();
+    const data=await client.readResource({uri:resources[0].uri});
+    assert.equal(JSON.parse(data.contents[0].text).devices.length,2);
+    const limited=new Client({name:'independent-mcp-app',version:'1'});
+    try{
+      await limited.connect(new StdioClientTransport({command:process.execPath,args:[path.join(import.meta.dirname,'../mcp.mjs'),'--read-only'],env:{CODEX_DEVICES_DIR:a.dir}}));
+      const {tools}=await limited.listTools();
+      assert.ok(tools.every(t=>t.annotations.readOnlyHint));
+      assert.ok(!tools.find(t=>t.name==='device_transfer'));
+      assert.equal((await limited.callTool({name:'device_tasks',arguments:{op:'list',device:first.device.id}})).isError,true);
+      assert.equal((await limited.callTool({name:'device_files',arguments:{op:'write'}})).isError,true);
+      assert.equal(JSON.parse((await limited.callTool({name:'devices_overview',arguments:{}})).content[0].text).devices.length,2);
+    }finally{await limited.close();}
     const listed=await client.callTool({name:'devices_list',arguments:{}});
     assert.deepEqual(JSON.parse(listed.content[0].text).devices,[first.device,second.device]);
     assert(!listed.content[0].text.includes(second.key));

@@ -39,7 +39,7 @@ function choose(app) {
 }
 async function select() {
   const locals=[];
-  console.log('Codex Devices 0.6.0   •   本机授权\n只选择你信任的文件夹和软件。共享后，主机能直接读取文件夹内的文件。\n写入和软件操作需当场确认。软件自身可以访问其他文件，请留意操作内容。');
+  console.log('Codex Devices 1.0.0   •   本机授权\n只选择你信任的文件夹和软件。共享后，主机能直接读取文件夹内的文件。\n写入和软件操作需当场确认。软件自身可以访问其他文件，请留意操作内容。');
   while(!stop.signal.aborted) {
     locals.forEach((l,i)=>log((i+1)+'  '+(l.grant.kind==='blender'?'渲染':l.grant.kind==='app'?'程序':l.grant.write?'读写':'只读')+'  '+l.root));
     const mode=await ask('r 只读目录 / w 读写目录 / a 程序 / b Blender 渲染 / - 移除末项 / s 开始 / q 退出 > ');
@@ -63,7 +63,7 @@ async function approve(data,signal) {
   const all=AbortSignal.any([signal,stop.signal]);
   console.log('以下为远端请求数据。请核对本机路径、操作和内容。');
   const {path:target,action:a,control}=data;
-  const labels={begin:'调用 Blender 渲染并返回 PNG，仅接受可信工程',save:'接收新的渲染结果',write:'写文件',mkdir:'创建目录',move:'移动',copy:'复制',trash:'移入暂存区',restore:'恢复',
+  const labels={receive:'接收新的文件',pressNamed:'按下指定控件',setNamed:'填写指定控件',begin:'调用 Blender 渲染并返回 PNG，仅接受可信工程',save:'接收新的渲染结果',write:'写文件',mkdir:'创建目录',move:'移动',copy:'复制',trash:'移入暂存区',restore:'恢复',
     launch:'启动程序',focus:'切到前台',inspect:'读取窗口文字与控件',press:'按下控件',set:'更改输入框',close:'请求关闭程序'};
   log('操作  '+labels[a.op]);
   log('授权目标  '+target);
