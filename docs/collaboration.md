@@ -20,6 +20,8 @@
 
 ## TRAE 和 DSH 的独立会话
 
+**Mac 提示 CLI_MISSING** 时，检测尚未进入登录。只想使用现有的 TraeWork 对话，可切换到「桌面对话 · MCP 收件箱」。独立接单需要单独的 TRAE CLI。可从此仓库运行 `bash client/Check-TRAE-Mac.command`。它先查找本机命令，找不到时询问是否下载并运行中国版官方安装程序。检查命令后，可选择启动登录。请只在本机登录。若命令位于自定义目录，点「手动选择命令」，按 ⌘⇧G 输入检查结果给出的完整路径。授权 TRAE SOLO CN.app 只允许操作该桌面应用。
+
 先在计划执行任务的电脑上安装并登录对应的命令行工具。验证 TRAE CLI 可用 [官方入门说明](https://docs.trae.cn/cli_get-started-with-trae-cli) 和 [ACP 文档](https://docs.trae.cn/cli_agent-client-protocol)。DSH 用户可在 DeepSeek Harness 菜单中用 [Manage dsh Command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) 安装或修复命令，版本需支持 [ACP 模式](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.md#dsh-acp)。
 
 点 **检测命令并选项目**。找不到时点 **手动选择命令**。Mac 可在文件框按 ⌘⇧G 跳转到 ~/.local/bin 或 /usr/local/bin。Windows 支持 exe 和 cmd。仅使用可信安装目录。每次开启会显示程序路径、工作目录和 SSH 主机。启动时执行以下固定命令，用户文本只经标准输入发送。

@@ -34,7 +34,11 @@ async function prepareAgent({provider,manual}){
       file=result.filePaths[0];
     }
     let cli;
-    try{cli=localCli(provider,file);}catch(e){throw Error(diagnostic(e));}
+    try{cli=localCli(provider,file);}catch(e){
+      if(e.message==='CLI_MISSING'&&provider==='trae')
+        throw Error('未找到可执行的 traecli。安装并登录 TRAE CLI 后重试，或直接使用桌面对话。 [CLI_MISSING]');
+      throw Error(diagnostic(e));
+    }
     const result=await dialog.showOpenDialog(win,{title:'为 '+titles[provider]+' 选择可信项目',properties:['openDirectory','showHiddenFiles']});
     if(result.canceled||model.locked||model.sleeping)return;
     const folder=grantLocal(result.filePaths[0],'folder');
@@ -239,6 +243,10 @@ function start() {
     try{
       if(op==='fleet')return {fleet:await manage(data)};
       if(op==='inboxPrompt')return {prompt:inboxPrompt};
+      if(op==='traeHelp'&&!model.locked&&!model.sleeping){
+        await shell.openExternal('https://docs.trae.cn/cli_get-started-with-trae-cli');
+        return {opened:true};
+      }
       if(op==='prepareAgent'){
         if(picking||model.pending)throw Error('请先完成当前选择或确认。');
         return {selection:await prepareAgent(data)};

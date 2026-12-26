@@ -41,6 +41,9 @@ test('ACP CLI discovery pins one local command and rejects missing or changed fi
   const cmd=localCli('trae',name);
   assert.equal(cmd.file,name);
   assert.equal(localCli('trae',undefined,{PATH:parent}).file,name);
+  for(const key of ['TRAECLI_INSTALL_DIR','XDG_BIN_HOME','TRAEX_INSTALL_DIR'])
+    assert.equal(localCli('trae',undefined,{PATH:'',[key]:parent}).file,name);
+  assert.throws(()=>localCli('trae',path.join(parent,'TRAE SOLO CN.app')),/CLI_SELECTION/);
   assert.throws(()=>localCli('dsh',name));
   assert.throws(()=>localCli('trae','traecli'));
   assert.throws(()=>localCli('shell',process.execPath));
@@ -144,12 +147,16 @@ test('Codex → foreground worker → independent ACP process → Codex with app
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'foreground-'));
   const stop=new AbortController(),{agent}=fakeAcp(t);
   const changes=[],seen=[];
-  const open=(host,_,worker)=>fleetConnection(host,(command,args,opts)=>
-    spawn(process.execPath,[path.join(root,'relay.mjs'),'worker'],{...opts,env:{...process.env,CODEX_DEVICES_DIR:dir}}),worker);
+  let relayClosed;
+  const open=(host,_,worker)=>fleetConnection(host,(command,args,opts)=>{
+    const child=spawn(process.execPath,[path.join(root,'relay.mjs'),'worker'],{...opts,env:{...process.env,CODEX_DEVICES_DIR:dir}});
+    relayClosed=once(child,'close');
+    return child;
+  },worker);
   const task=serveAgent({host:{target:'test-host'},provider:'trae',name:'Demo',hours:1,agent,
     approve:async({text,tool})=>{seen.push({text,tool});return text!=='decline';},signal:stop.signal,
     notify:s=>changes.push(s),open,interval:50}).catch(e=>{if(!stop.signal.aborted)throw e;});
-  t.after(async()=>{stop.abort();await task;await delay(300);fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:300});});
+  t.after(async()=>{stop.abort();await task;await relayClosed;await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:300});});
   async function until(fn){
     const end=Date.now()+30000;
     do{if(await fn())return;await delay(70);}while(Date.now()<end);

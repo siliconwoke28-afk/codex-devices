@@ -18,11 +18,12 @@ export function localCli(provider,selected,env=process.env){
   if(!Object.hasOwn(spec,provider))throw Error('CLI_MISSING');
   const {name,args}=spec[provider];
   const home=os.homedir();
-  const dirs=[...(env.PATH||'').split(path.delimiter),path.join(home,'.local','bin'),path.join(home,'.trae','bin'),
+  const install=provider==='trae'?[env.TRAECLI_INSTALL_DIR,env.XDG_BIN_HOME,env.TRAEX_INSTALL_DIR]:[];
+  const dirs=[...install,...(env.PATH||'').split(path.delimiter),path.join(home,'.local','bin'),path.join(home,'.trae','bin'),
     path.join(home,'.traecli','bin'),path.join(home,'.dsh','bin'),...(win?[
       env.APPDATA&&path.join(env.APPDATA,'npm'),env.LOCALAPPDATA&&path.join(env.LOCALAPPDATA,'Programs','TraeCLI','bin'),
       env.LOCALAPPDATA&&path.join(env.LOCALAPPDATA,'Programs','DeepSeek Harness','bin')
-    ]:['/usr/local/bin','/opt/homebrew/bin',path.join(home,'.npm-global','bin')])].filter(p=>p&&path.isAbsolute(p));
+    ]:['/usr/local/bin','/opt/homebrew/bin',path.join(home,'.npm-global','bin'),path.join(home,'bin')])].filter(p=>p&&path.isAbsolute(p));
   const aliases=provider==='trae'?[name,'trae-cli','traex']:[name];
   const names=win?aliases.flatMap(n=>[n+'.exe',n+'.cmd']):aliases;
   const options=selected?[selected]:dirs.flatMap(dir=>names.map(f=>path.join(dir,f)));
@@ -49,7 +50,7 @@ export function localCli(provider,selected,env=process.env){
       }};
     }catch{}
   }
-  throw Error('CLI_MISSING');
+  throw Error(selected?'CLI_SELECTION':'CLI_MISSING');
 }
 
 function connection(child){

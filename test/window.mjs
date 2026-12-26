@@ -167,6 +167,7 @@ try{
     }));
     const messages=[];
     ipcMain.handle('devices',async (_event,op,data)=>{
+      if(op==='prepareAgent'&&data.provider==='trae')return {error:'未找到可执行的 traecli。 [CLI_MISSING]'};
       if(op==='prepareAgent')return {selection:{file:'/usr/local/bin/dsh',cwd:'/project/demo'}};
       if(op==='inboxPrompt')return {prompt:'调用 agent_receive，使用 agent_check 检查状态，agent_reply 回复。'};
       if(op==='copyPrompt')return {};
@@ -277,6 +278,13 @@ try{
   await page.click('#addChannel');
   assert.equal(await page.inputValue('#channelMode'),'acp');
   assert.ok(await page.isDisabled('#channelApply'));
+  await page.click('#pickWorkspace');
+  await page.locator('#traeHelp').waitFor();
+  assert.ok(await page.isDisabled('#channelApply'));
+  await page.click('#traeInbox');
+  assert.equal(await page.inputValue('#channelMode'),'mcp');
+  assert.ok(await page.isHidden('#traeHelp'));
+  assert.ok(await page.isEnabled('#channelApply'));
   await page.click('[data-service=dsh]');
   await page.click('#pickWorkspace');
   await page.locator('#workspaceChoice').filter({hasText:'demo'}).waitFor();

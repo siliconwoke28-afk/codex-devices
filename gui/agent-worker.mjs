@@ -2,7 +2,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fleetConnection} from './fleet.mjs';
 
 const errors={
-  CLI_MISSING:'未找到命令。请在本机安装并登录 CLI，或手动选择可执行文件。',
+  CLI_MISSING:'未找到可执行的命令。请安装 CLI 或手动选择命令文件。',
+  CLI_SELECTION:'请选择有执行权限的 CLI 命令文件。桌面应用不能作为 CLI 启动。',
   CLI_CHANGED:'命令文件已更新，请重新选择。',
   ACP_EXIT:'CLI 已退出。请检查版本、登录状态和执行权限。',
   ACP_TIMEOUT:'CLI 响应超时。请先在终端完成登录和初始配置。',

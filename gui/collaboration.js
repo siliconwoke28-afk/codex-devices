@@ -141,6 +141,7 @@
   }
   function setMode(){
     const mode=$('channelMode').value,inbox=mode==='mcp';
+    $('traeHelp').hidden=true;
     $('agentFolder').hidden=mode!=='acp';$('buddyAuth').hidden=mode!=='openapi';$('autoRow').hidden=inbox;
     $('autoAccept').checked=false;$('buddyToken').value='';
     text('modeHelp',inbox?'把配置导入 '+(provider==='trae'?'TraeWork':names[provider])+'，在目标对话里调用收件工具。需要对方主动取件。':
@@ -171,15 +172,29 @@
     const service=provider;
     text('channelError','');
     const r=await api.request('prepareAgent',{provider,manual});
-    if(!$('channelEditor').open||service!==provider)return;
-    if(r.error){text('channelError',r.error);return;}
+    if(!$('channelEditor').open||service!==provider||$('channelMode').value!=='acp')return;
+    if(r.error){
+      selectedPath=false;check();
+      const help=service==='trae'&&/\[CLI_(MISSING|SELECTION)\]/.test(r.error);
+      $('traeHelp').hidden=!help;
+      text('workspaceChoice',help&&api.supportsEgo?'手动选择时按 ⌘⇧G，输入 ~/.local/bin/traecli':'尚未选择项目');
+      text('channelError',r.error);
+      return;
+    }
     if(r.selection){
+      $('traeHelp').hidden=true;
+      $('autoAccept').checked=false;
       text('workspaceChoice',r.selection.file+'\n'+r.selection.cwd);
       selectedPath=true;check();
     }
   }
   for(const b of document.querySelectorAll('[data-service]'))b.onclick=()=>choose(b.dataset.service);
   $('pickCommand').onclick=()=>select(true);
+  $('traeInbox').onclick=()=>{$('channelMode').value='mcp';setMode();};
+  $('traeInstall').onclick=async()=>{
+    const result=await api.request('traeHelp');
+    if(!result?.opened)text('channelError','请在浏览器打开 https://docs.trae.cn/cli_get-started-with-trae-cli');
+  };
   $('pickWorkspace').onclick=()=>select(false);
   $('addChannel').onclick=edit;
   $('channelMode').onchange=setMode;
